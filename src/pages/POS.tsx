@@ -590,7 +590,7 @@ export function POSTerminal({
       {/* ══════════════════════════════════════════════════════════════════════
           LEFT PANEL: Order Cart & Pinned Checkout (Fixed 380px on desktop)
           ══════════════════════════════════════════════════════════════════════ */}
-      <section className={`flex w-full flex-col overflow-hidden rounded-2xl border border-[#dce5e0] bg-white shadow-sm ${mobileView === 'cart' ? 'flex' : 'hidden'} h-[58vh] shrink-0 md:h-auto md:flex md:w-[360px] lg:w-[380px] xl:w-[400px]`}>
+      <section className={`flex w-full flex-col overflow-hidden rounded-2xl border border-[#dce5e0] bg-white shadow-sm ${mobileView === 'cart' ? 'flex' : 'hidden'} flex-1 md:h-auto md:flex md:w-[360px] lg:w-[380px] xl:w-[400px]`}>
         {/* Top Header & Paper Toggle */}
         <div className="flex items-center justify-between border-b border-[#edf1ef] px-4 py-3">
           <div className="flex items-center gap-2">
