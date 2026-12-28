@@ -18,6 +18,7 @@ import { Field, StatCard } from '../components/UI'
 import type { KitchenOrder, OrderItem, RecipeIngredient } from '../lib/data'
 import { money } from '../lib/data'
 import { STORAGE_KEYS, readStorage, writeStorage } from '../lib/storage'
+import { usePhoenixSync } from '../lib/sync'
 import {
   printThermalReceipt,
   printA4Invoice,
@@ -127,6 +128,26 @@ export function InvoicesPage({
       window.removeEventListener('phoenix:database-updated', handleSync)
     }
   }, [])
+
+  // ─── Phoenix sync connection ───────────────────────────────────────────────
+  const { getInvoices, subscribe } = usePhoenixSync()
+
+  // Refresh paid orders into the list when a payment settles (sync/LAN).
+  useEffect(() => {
+    const refresh = () => {
+      getInvoices().then((inv) => {
+        if (setOrders) {
+          setOrders((current) => {
+            const map = new Map(current.map((o) => [o.id, o]))
+            inv.forEach((o) => map.set(o.id, o))
+            return Array.from(map.values())
+          })
+        }
+      })
+    }
+    const unsub = subscribe('payment:settled', refresh)
+    return unsub
+  }, [subscribe, getInvoices, setOrders])
 
   // ── Date & Multi-Criteria Filtering Logic ───────────────────────────────────
 

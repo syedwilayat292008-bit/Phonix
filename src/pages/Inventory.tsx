@@ -21,6 +21,7 @@ import {
 import type { MenuVariant, Product, StockItem } from '../lib/data'
 import { normalizeProduct, normalizeStockItem } from '../lib/data'
 import { STORAGE_KEYS, readStorage, writeStorage } from '../lib/storage'
+import { usePhoenixSync } from '../lib/sync'
 
 // ─── Dynamic Currency Resolution Helper ───────────────────────────────────────
 
@@ -97,6 +98,15 @@ export function InventoryPage({
     setTimeout(() => setNotification(null), 3500)
   }
 
+  // ─── Phoenix sync connection ───────────────────────────────────────────────
+  const { saveInventory: syncSaveInventory, subscribe } = usePhoenixSync()
+
+  // Listen for live stock updates pushed through the sync layer.
+  useEffect(() => {
+    const unsub = subscribe('stock:updated', (newStock: StockItem[]) => setItems(newStock))
+    return unsub
+  }, [subscribe])
+
   // ─── Dynamic Storage Hydration ──────────────────────────────────────────────
 
   const reloadData = useCallback(() => {
@@ -144,9 +154,9 @@ export function InventoryPage({
 
   const saveInventory = (updatedItems: StockItem[]) => {
     setItems(updatedItems)
-    writeStorage(STORAGE_KEYS.INVENTORY, updatedItems, STORAGE_KEYS.INVENTORY_LEGACY)
+    // Persist through the sync layer (normalizes + writes + broadcasts).
+    syncSaveInventory(updatedItems)
     if (setStockProp) setStockProp(updatedItems)
-    window.dispatchEvent(new CustomEvent('phoenix:database-updated', { detail: { key: STORAGE_KEYS.INVENTORY } }))
   }
 
   const saveProducts = (updatedProducts: Product[]) => {

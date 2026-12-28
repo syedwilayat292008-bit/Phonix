@@ -22,6 +22,7 @@ import {
 import type { ExpenseItem, KitchenOrder, Product, StockItem } from '../lib/data'
 import { money } from '../lib/data'
 import { STORAGE_KEYS, readStorage } from '../lib/storage'
+import { usePhoenixSync } from '../lib/sync'
 import { StatCard } from '../components/UI'
 import { MenuIcon } from '../components/MenuIcon'
 
@@ -674,6 +675,26 @@ export function ReportsPage({
 
   // Live sync with storage events (setState happens in event handlers, not the
   // effect body, so this is render-safe). Mount data is hydrated lazily above.
+  // ─── Phoenix sync connection ───────────────────────────────────────────────
+  const { getInvoices, getExpenses, subscribe } = usePhoenixSync()
+
+  // Refresh reports when payments settle or expenses are logged via sync.
+  useEffect(() => {
+    const refresh = () => {
+      // Touch the sync readers so the connection stays warm and the reload
+      // reflects the latest shared-database state.
+      getInvoices()
+      getExpenses()
+      reloadDataFromStorage()
+    }
+    const unsubPay = subscribe('payment:settled', refresh)
+    const unsubExp = subscribe('expense:logged', refresh)
+    return () => {
+      unsubPay()
+      unsubExp()
+    }
+  }, [subscribe, getInvoices, getExpenses, reloadDataFromStorage])
+
   // Keep in sync with local storage events
   useEffect(() => {
     window.addEventListener('storage', reloadDataFromStorage)

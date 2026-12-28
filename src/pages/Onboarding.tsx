@@ -36,6 +36,7 @@ import type {
 } from '../lib/data'
 import { normalizeProduct, normalizeStockItem } from '../lib/data'
 import { STORAGE_KEYS, writeStorage } from '../lib/storage'
+import { usePhoenixSync } from '../lib/sync'
 
 const restaurantTypes = [
   'Fast Food',
@@ -107,6 +108,8 @@ export function Onboarding({
 }: {
   onComplete: (profile: BusinessProfile, importedBackup?: ParsedBackupData) => void
 }) {
+  // ─── Phoenix sync connection ───────────────────────────────────────────────
+  const { saveProfile } = usePhoenixSync()
   // Mode: 'choice' (initial prompt) | 'wizard' (3-step manual setup) | 'import-preview' (validating uploaded JSON)
   const [mode, setMode] = useState<'choice' | 'wizard' | 'import-preview'>('choice')
   const [step, setStep] = useState(1)
@@ -251,6 +254,13 @@ export function Onboarding({
       console.warn('Storage quota warning while restoring database:', e)
     }
 
+    // Persist the profile through the sync layer so other terminals receive it.
+    try {
+      saveProfile(finalProfile)
+    } catch (e) {
+      console.warn('Failed to sync onboarding profile via Phoenix sync:', e)
+    }
+
     onComplete(finalProfile, importedData)
   }
 
@@ -265,6 +275,12 @@ export function Onboarding({
     if (step === 3) {
       if (!/^\d{4,6}$/.test(profile.staffPin)) return setError('PIN must contain 4 to 6 numbers')
       if (profile.staffPin !== confirmPin) return setError('PIN confirmation does not match')
+      // Persist the profile through the sync layer so other terminals receive it.
+      try {
+        saveProfile(profile)
+      } catch (e) {
+        console.warn('Failed to sync onboarding profile via Phoenix sync:', e)
+      }
       onComplete(profile)
       return
     }

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { money, normalizeStockItem } from '../lib/data'
 import { STORAGE_KEYS, readStorage, writeStorage } from '../lib/storage'
+import { usePhoenixSync } from '../lib/sync'
 import { Field, StatCard } from '../components/UI'
 
 /* =========================================================================
@@ -368,6 +369,41 @@ export function ExpensesPage({ notify }: { notify: (s: string) => void }) {
       window.removeEventListener('phoenix:database-updated', handleSync)
     }
   }, [loadData])
+
+  // ─── Phoenix sync connection ───────────────────────────────────────────────
+  const { getExpenses, createExpense, subscribe } = usePhoenixSync()
+
+  // Map data.ts ExpenseItem → local Expense shape for rendering.
+  const mapExpense = (e: import('../lib/data').ExpenseItem): Expense => ({
+    id: Number(e.id) || 0,
+    title: e.title,
+    vendor: e.supplier || 'Direct expense',
+    category: e.category,
+    date: e.date,
+    amount: e.amount,
+    status: e.status,
+  })
+
+  const refreshExpenses = useCallback(() => {
+    getExpenses().then((items) => setExpenses(items.map(mapExpense)))
+  }, [getExpenses])
+
+  // Listen for expenses logged through the sync layer (LAN/multi-terminal).
+  useEffect(() => {
+    const unsub = subscribe('expense:logged', refreshExpenses)
+    return unsub
+  }, [subscribe, getExpenses, refreshExpenses])
+
+  // Log an expense through the sync layer (persists + broadcasts).
+  const logExpense = async (title: string, amount: number, category: string) => {
+    await createExpense({
+      title,
+      description: title,
+      amount,
+      category,
+      date: new Date().toISOString().slice(0, 10),
+    })
+  }
 
   /* -------------------------------------------------------------------------
      PERSISTENCE HANDLERS
@@ -750,7 +786,7 @@ export function ExpensesPage({ notify }: { notify: (s: string) => void }) {
     notify(`Supplier "${newSupplier.name}" added successfully`)
   }
 
-  const handleCreateExpense = () => {
+  const handleCreateExpense = async () => {
     const amountNum = parseFloat(expenseForm.amount)
     if (!expenseForm.title.trim()) return notify('Enter an expense title')
     if (isNaN(amountNum) || amountNum <= 0) return notify('Enter a valid amount')
@@ -765,7 +801,10 @@ export function ExpensesPage({ notify }: { notify: (s: string) => void }) {
       status: expenseForm.status,
     }
 
-    saveExpenses([newExpense, ...expenses])
+    // Persist through the sync layer (writes storage + broadcasts), then
+    // refresh local state from storage.
+    await logExpense(newExpense.title, newExpense.amount, newExpense.category)
+    refreshExpenses()
     setShowAddModal(false)
     setExpenseForm({
       title: '',

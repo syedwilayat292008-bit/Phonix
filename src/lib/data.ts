@@ -149,7 +149,9 @@ export type StockItem = {
 
 // ─── Orders, Kitchen & Invoices ─────────────────────────────────────────────
 
-export type KitchenStatus = 'Queued' | 'Preparing' | 'Ready' | 'Served' | 'Cancelled'
+export type KitchenStatus = 'Queued' | 'Pending' | 'Preparing' | 'Ready' | 'Served' | 'Cancelled'
+/** Alias matching the order-lifecycle naming used by the sync layer. */
+export type OrderStatus = KitchenStatus
 export type PaymentStatus = 'Unpaid' | 'Paid' | 'Void' | 'Refunded'
 
 export type OrderItem = {
@@ -170,6 +172,7 @@ export type OrderItem = {
 export type KitchenOrder = {
   id: string
   receiptNumber?: string
+  invoiceNumber?: string
   table: string
   guests?: number
   source: 'Takeaway' | 'Dine in' | 'Delivery' | string
@@ -260,6 +263,7 @@ export type DiningTable = {
 export type ExpenseItem = {
   id: string
   title: string
+  description?: string
   category: string
   amount: number
   date: string

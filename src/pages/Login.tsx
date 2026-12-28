@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, ArrowRight, Delete, Flame, Lock, ShieldCheck, User, Users } from 'lucide-react'
 import type { BusinessProfile, StaffMember } from '../lib/data'
+import { usePhoenixSync } from '../lib/sync'
 
 interface LoginProps {
   business: BusinessProfile
@@ -10,6 +11,8 @@ interface LoginProps {
 }
 
 export function LoginPage({ business, staff, onLogin }: LoginProps) {
+  // ─── Phoenix sync connection ───────────────────────────────────────────────
+  const { verifyPin } = usePhoenixSync()
   const [pin, setPin]             = useState('')
   const [error, setError]         = useState('')
   const [shake, setShake]         = useState(false)
@@ -79,7 +82,7 @@ export function LoginPage({ business, staff, onLogin }: LoginProps) {
     setError('')
   }, [locked, success])
 
-  const authenticate = useCallback(() => {
+  const authenticate = useCallback(async () => {
     if (locked || !pin.length) return
 
     if (mode === 'manager') {
@@ -106,6 +109,20 @@ export function LoginPage({ business, staff, onLogin }: LoginProps) {
       }
     }
 
+    // Fallback: verify the PIN against the synced staff database.
+    try {
+      const res = await verifyPin(pin)
+      if (res.success && res.user) {
+        const user = res.user
+        setSuccess(user)
+        setError('')
+        setTimeout(() => onLogin(user), 600)
+        return
+      }
+    } catch {
+      /* fall through to failed-attempt handling below */
+    }
+
     // Failed
     const newAttempts = attempts + 1
     setAttempts(newAttempts)
@@ -119,7 +136,7 @@ export function LoginPage({ business, staff, onLogin }: LoginProps) {
     } else {
       setError(`Invalid PIN. ${maxAttempts - newAttempts} attempt${maxAttempts - newAttempts !== 1 ? 's' : ''} remaining.`)
     }
-  }, [pin, mode, staff, attempts, locked, onLogin])
+  }, [pin, mode, staff, attempts, locked, onLogin, verifyPin])
 
   // Auto-submit when PIN reaches full length
   useEffect(() => {

@@ -14,6 +14,7 @@ import {
   X
 } from 'lucide-react'
 import type { Page, StaffMember, StaffRole } from '../lib/data'
+import { usePhoenixSync } from '../lib/sync'
 import { Field, StatCard } from '../components/UI'
 
 const roleDefaults: Record<StaffRole, Page[]> = {
@@ -379,14 +380,26 @@ export function StaffPinModal({
   const [pin, setPin] = useState('')
   const [error, setError] = useState('')
 
-  const submit = useCallback(() => {
-    if (pin !== member.pin) {
-      setPin('')
-      setError('Incorrect security PIN. Please try again.')
+  const { verifyPin } = usePhoenixSync()
+
+  const submit = useCallback(async () => {
+    if (pin === member.pin) {
+      onSuccess()
       return
     }
-    onSuccess()
-  }, [pin, member.pin, onSuccess])
+    // Fallback: verify the PIN against the synced staff database.
+    try {
+      const res = await verifyPin(pin)
+      if (res.success) {
+        onSuccess()
+        return
+      }
+    } catch {
+      /* fall through to error */
+    }
+    setPin('')
+    setError('Incorrect security PIN. Please try again.')
+  }, [pin, member.pin, onSuccess, verifyPin])
 
   // Support physical keyboard typing
   useEffect(() => {

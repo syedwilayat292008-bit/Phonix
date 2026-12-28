@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import {
   Building2,
   Phone,
@@ -26,6 +26,7 @@ import type {
 } from '../lib/data'
 import { normalizeProduct, normalizeStockItem } from '../lib/data'
 import { STORAGE_KEYS, writeStorage, getStorageBytes } from '../lib/storage'
+import { usePhoenixSync } from '../lib/sync'
 
 interface SettingsPageProps {
   businessProfile?: BusinessProfile
@@ -101,6 +102,20 @@ export function SettingsPage(props: SettingsPageProps) {
     }
   })
 
+  // ─── Phoenix sync connection ───────────────────────────────────────────────
+  const { getProfile, saveProfile } = usePhoenixSync()
+
+  // Hydrate the form from the shared profile (overrides prop defaults).
+  useEffect(() => {
+    getProfile().then((shared) => {
+      setFormData((prev) => ({
+        ...defaultProfile,
+        ...prev,
+        ...shared,
+      }))
+    })
+  }, [getProfile])
+
   const [savedSuccess, setSavedSuccess] = useState(false)
   const [backupType, setBackupType] = useState<'full' | 'menu' | 'inventory' | 'invoices'>('full')
   const [restoreFile, setRestoreFile] = useState<File | null>(null)
@@ -124,6 +139,12 @@ export function SettingsPage(props: SettingsPageProps) {
       writeStorage(STORAGE_KEYS.PROFILE, updated, STORAGE_KEYS.PROFILE_LEGACY)
     } catch (e) {
       console.warn('Failed to save profile to localStorage:', e)
+    }
+    // Also persist through the sync layer so other terminals receive it.
+    try {
+      saveProfile(updated)
+    } catch (e) {
+      console.warn('Failed to sync profile via Phoenix sync:', e)
     }
   }
 

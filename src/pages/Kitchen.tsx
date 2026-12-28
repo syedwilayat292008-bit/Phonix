@@ -20,6 +20,7 @@ import {
   Zap,
 } from 'lucide-react'
 import type { KitchenOrder, KitchenStatus } from '../lib/data'
+import { usePhoenixSync } from '../lib/sync'
 import { escapeHtml } from '../utils/print'
 import { StatCard } from '../components/UI'
 
@@ -139,6 +140,36 @@ export function KitchenPage({
   const [search, setSearch] = useState('')
   const [soundEnabled, setSoundEnabled] = useState(true)
 
+  // ── Phoenix sync connection ─────────────────────────────────────────────
+  const { getOrders, updateOrderStatus, subscribe } = usePhoenixSync()
+
+  // Auto-refresh on real-time order events (synced from storage/LAN).
+  // Merge synced orders into the prop-driven list (prop takes precedence,
+  // sync fills gaps) — never overwrite, so prop-driven state stays authoritative.
+  useEffect(() => {
+    const reload = () => {
+      getOrders().then((all) => {
+        setOrders((current) => {
+          const ids = new Set(current.map((o) => o.id))
+          const merged = [...current, ...all.filter((o) => !ids.has(o.id))]
+          return merged
+        })
+      })
+    }
+    reload()
+    const unsub1 = subscribe('order:created', reload)
+    const unsub2 = subscribe('order:status_changed', reload)
+    return () => {
+      unsub1()
+      unsub2()
+    }
+  }, [subscribe, getOrders, setOrders])
+
+  // Update order status through the sync layer (persists + broadcasts).
+  const setStatus = (id: string, status: KitchenStatus) => {
+    updateOrderStatus(id, status)
+  }
+
   // Track previous count to chime on new orders
   const activeOrders = useMemo(() => orders.filter(order => !order.servedAt), [orders])
   const servedOrders = useMemo(() => orders.filter(order => !!order.servedAt), [orders])
@@ -208,6 +239,7 @@ export function KitchenPage({
     setOrders(current =>
       current.map(item => (item.id === order.id ? { ...item, status: next } : item))
     )
+    setStatus(order.id, next)
     notify(`${order.id} moved to ${next}`)
   }
 

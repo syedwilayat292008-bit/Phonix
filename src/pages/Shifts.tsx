@@ -25,6 +25,7 @@ import {
 import { Field, StatCard } from '../components/UI'
 import { makeStaffMember, money } from '../lib/data'
 import type { KitchenOrder, StaffMember, StaffRole } from '../lib/data'
+import { usePhoenixSync } from '../lib/sync'
 
 export type CashMovement = {
   id: number
@@ -70,6 +71,30 @@ export function StaffPage({
   setStaff,
   notify
 }: StaffPageProps) {
+  // ─── Phoenix sync connection ───────────────────────────────────────────────
+  const { getInvoices, subscribe } = usePhoenixSync()
+  const [syncOrders, setSyncOrders] = useState<KitchenOrder[]>([])
+
+  // Refresh paid orders when payments settle / expenses are logged elsewhere.
+  useEffect(() => {
+    const refresh = () => {
+      getInvoices().then(setSyncOrders)
+    }
+    const unsubPay = subscribe('payment:settled', refresh)
+    const unsubExp = subscribe('expense:logged', refresh)
+    refresh()
+    return () => {
+      unsubPay()
+      unsubExp()
+    }
+  }, [subscribe, getInvoices])
+
+  // Prop orders take precedence; sync orders fill gaps (empty on mount → no change).
+  const mergedOrders = useMemo(() => {
+    const ids = new Set(orders.map(o => o.id))
+    return [...orders, ...syncOrders.filter(o => !ids.has(o.id))]
+  }, [orders, syncOrders])
+
   const [activeTab, setActiveTab] = useState<'shifts' | 'roster'>('shifts')
 
   // Shift & Cash Drawer State
@@ -137,11 +162,11 @@ export function StaffPage({
 
   // Shift Financial Calculations
   const shiftOrders = useMemo(() => {
-    return orders.filter(order => {
+    return mergedOrders.filter(order => {
       const orderTime = order.paidTimestamp || new Date(order.timestamp ?? order.createdAt).getTime()
       return order.paymentStatus === 'Paid' && orderTime >= openedTimestamp && openedTimestamp > 0
     })
-  }, [orders, openedTimestamp])
+  }, [mergedOrders, openedTimestamp])
 
   const shiftSales = useMemo(() => {
     return shiftOrders.reduce((sum, order) => sum + order.total, 0)

@@ -30,6 +30,7 @@ import {
 import type { CartItem, KitchenOrder, MenuVariant, Product, RecipeIngredient } from '../lib/data'
 import { money, normalizeProduct } from '../lib/data'
 import { STORAGE_KEYS, readStorage } from '../lib/storage'
+import { usePhoenixSync } from '../lib/sync'
 import { MenuIcon } from '../components/MenuIcon'
 import {
   printThermalKOT,
@@ -253,6 +254,25 @@ export function POSTerminal({
       loadStoredData()
     }
   }
+
+  // ─── Phoenix sync connection ───────────────────────────────────────────────
+  const { getMenu, subscribe } = usePhoenixSync()
+
+  // Hydrate / refresh the catalog from the shared menu database.
+  const syncMenu = useCallback(() => {
+    getMenu().then((items) => {
+      if (items && items.length > 0) {
+        setInternalProducts(items.map((p, idx) => normalizeProduct(p, idx)))
+      }
+    })
+  }, [getMenu])
+
+  useEffect(() => {
+    syncMenu()
+    // Reload the catalog when stock changes propagate via the sync layer.
+    const unsub = subscribe('stock:updated', syncMenu)
+    return unsub
+  }, [syncMenu, subscribe])
 
   useEffect(() => {
     const handleSync = () => loadStoredData()
