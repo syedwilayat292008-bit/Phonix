@@ -113,7 +113,7 @@ export function LoginPage({ business, staff, onLogin }: LoginProps) {
     try {
       const res = await verifyPin(pin)
       if (res.success && res.user) {
-        const user = res.user
+        const user = res.user as StaffMember
         setSuccess(user)
         setError('')
         setTimeout(() => onLogin(user), 600)

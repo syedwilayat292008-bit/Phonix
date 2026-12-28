@@ -103,7 +103,7 @@ export function InventoryPage({
 
   // Listen for live stock updates pushed through the sync layer.
   useEffect(() => {
-    const unsub = subscribe('stock:updated', (newStock: StockItem[]) => setItems(newStock))
+    const unsub = subscribe('stock:updated', (data: unknown) => setItems(data as StockItem[]))
     return unsub
   }, [subscribe])
 
