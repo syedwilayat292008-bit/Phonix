@@ -548,11 +548,11 @@ export function POSTerminal({
   }
 
   return (
-    <div className="flex h-[calc(100vh-56px)] w-full overflow-hidden bg-[#f4f7f5] p-3 text-[#142824]">
+    <div className="flex h-[calc(100dvh-150px)] w-full flex-col overflow-hidden bg-[#f4f7f5] p-3 text-[#142824] md:h-[calc(100vh-56px)] md:flex-row">
       {/* ══════════════════════════════════════════════════════════════════════
           LEFT PANEL: Order Cart & Pinned Checkout (Fixed 380px on desktop)
           ══════════════════════════════════════════════════════════════════════ */}
-      <section className="flex w-full shrink-0 flex-col overflow-hidden rounded-2xl border border-[#dce5e0] bg-white shadow-sm md:w-[360px] lg:w-[380px] xl:w-[400px]">
+      <section className="flex h-[40vh] w-full shrink-0 flex-col overflow-hidden rounded-2xl border border-[#dce5e0] bg-white shadow-sm md:h-auto md:w-[360px] lg:w-[380px] xl:w-[400px]">
         {/* Top Header & Paper Toggle */}
         <div className="flex items-center justify-between border-b border-[#edf1ef] px-4 py-3">
           <div className="flex items-center gap-2">
@@ -915,7 +915,7 @@ export function POSTerminal({
       {/* ══════════════════════════════════════════════════════════════════════
           RIGHT PANEL: Menu Catalog Grid & Header (Takes remaining width)
           ══════════════════════════════════════════════════════════════════════ */}
-      <section className="ml-3 flex flex-1 flex-col overflow-hidden">
+      <section className="mt-3 flex flex-1 flex-col overflow-hidden md:mt-0 md:ml-3">
         {/* Top Control Bar */}
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#dce5e0] bg-white px-4 py-2.5 shadow-sm">
           <div className="flex items-center gap-2">

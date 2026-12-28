@@ -903,7 +903,8 @@ export default function PhoenixApp() {
       </aside>
 
       {/* ── Main Shell ──────────────────────────────────────────────────────── */}
-      <div className="min-h-screen lg:ml-[232px]">
+      {/* Main content — bottom padding on mobile clears the fixed bottom nav */}
+      <div className="min-h-screen pb-24 lg:ml-[232px] lg:pb-0">
 
         {/* Header */}
         <header className="sticky top-0 z-30 flex h-[84px] items-center justify-between border-b border-[#dfe6e2] bg-[#f3f6f4]/92 px-4 backdrop-blur-xl sm:px-7">
