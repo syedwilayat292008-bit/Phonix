@@ -160,8 +160,9 @@ export function ReceiptModal({
     order.subtotal ?? order.items.reduce((sum, item) => sum + (item.unitPrice || 0) * item.qty, 0)
   const tax = order.taxAmount ?? 0
   const itemCount = order.items.reduce((sum, item) => sum + item.qty, 0)
-  const receiptNumber = order.receiptNumber || `INV-${order.id.replace('K-', '')}-${new Date().getFullYear()}`
-  const orderDate = new Date(order.createdAt || Date.now()).toLocaleDateString(undefined, {
+  const orderYear = new Date(order.createdAt).getFullYear()
+  const receiptNumber = order.receiptNumber || `INV-${order.id.replace('K-', '')}-${orderYear}`
+  const orderDate = new Date(order.createdAt).toLocaleDateString(undefined, {
     day: '2-digit',
     month: 'short',
     year: 'numeric',

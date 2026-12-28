@@ -2,9 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  Award,
   Banknote,
-  Check,
   Clock3,
   Coins,
   Edit3,
@@ -25,8 +23,8 @@ import {
   X
 } from 'lucide-react'
 import { Field, StatCard } from '../components/UI'
-import { money } from '../lib/data'
-import type { KitchenOrder, StaffMember } from '../lib/data'
+import { makeStaffMember, money } from '../lib/data'
+import type { KitchenOrder, StaffMember, StaffRole } from '../lib/data'
 
 export type CashMovement = {
   id: number
@@ -61,18 +59,7 @@ interface StaffPageProps {
   notify: (message: string) => void
 }
 
-const DEFAULT_STAFF_ROLES = [
-  'Store Manager',
-  'Assistant Manager',
-  'Head Cashier',
-  'POS Cashier',
-  'Senior Waiter',
-  'Floor Server',
-  'Head Chef',
-  'Line Cook',
-  'Bartender',
-  'Delivery Rider'
-]
+const STAFF_ROLES: StaffRole[] = ['Admin', 'Cashier', 'Waiter', 'Kitchen', 'Inventory']
 
 export function StaffPage({
   shiftOpen,
@@ -119,9 +106,21 @@ export function StaffPage({
     reason: ''
   })
   const [cashCount, setCashCount] = useState('')
-  const [staffForm, setStaffForm] = useState({
+  // Live clock for shift-elapsed display (pure, ticking)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [])
+  const [staffForm, setStaffForm] = useState<{
+    name: string
+    role: StaffRole
+    pin: string
+    phone: string
+    active: boolean
+  }>({
     name: '',
-    role: DEFAULT_STAFF_ROLES[3],
+    role: STAFF_ROLES[3],
     pin: '1234',
     phone: '',
     active: true
@@ -139,7 +138,7 @@ export function StaffPage({
   // Shift Financial Calculations
   const shiftOrders = useMemo(() => {
     return orders.filter(order => {
-      const orderTime = order.paidTimestamp || new Date(order.timestamp).getTime()
+      const orderTime = order.paidTimestamp || new Date(order.timestamp ?? order.createdAt).getTime()
       return order.paymentStatus === 'Paid' && orderTime >= openedTimestamp && openedTimestamp > 0
     })
   }, [orders, openedTimestamp])
@@ -188,7 +187,7 @@ export function StaffPage({
   const countedNum = cashCount ? Number(cashCount) : expectedCash
   const variance = countedNum - expectedCash
 
-  const elapsedMinutes = shiftOpen && openedTimestamp ? Math.max(0, Math.floor((Date.now() - openedTimestamp) / 60000)) : 0
+  const elapsedMinutes = shiftOpen && openedTimestamp ? Math.max(0, Math.floor((now - openedTimestamp) / 60000)) : 0
   const duration = shiftOpen ? `${Math.floor(elapsedMinutes / 60)}h ${elapsedMinutes % 60}m` : '—'
   const openedAt = openedTimestamp
     ? new Date(openedTimestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -401,7 +400,7 @@ export function StaffPage({
       setEditingStaff(null)
       setStaffForm({
         name: '',
-        role: DEFAULT_STAFF_ROLES[3],
+        role: STAFF_ROLES[3],
         pin: '1234',
         phone: '',
         active: true
@@ -438,14 +437,11 @@ export function StaffPage({
       )
       notify(`Updated staff details for ${staffForm.name}`)
     } else {
-      const newMember: StaffMember = {
-        id: `ST-${Date.now().toString().slice(-4)}`,
-        name: staffForm.name.trim(),
-        role: staffForm.role,
+      const newMember = makeStaffMember(Date.now(), staffForm.name.trim(), staffForm.role, {
         pin: staffForm.pin.trim() || '1234',
         phone: staffForm.phone.trim(),
-        active: staffForm.active
-      }
+        active: staffForm.active,
+      })
       setStaff(current => [...current, newMember])
       notify(`Added ${newMember.name} to staff roster`)
     }
@@ -453,7 +449,7 @@ export function StaffPage({
     setShowStaffModal(false)
   }
 
-  const handleDeleteStaff = (id: string, name: string) => {
+  const handleDeleteStaff = (id: number | string, name: string) => {
     if (!setStaff) return
     if (staff.length <= 1) {
       return notify('Cannot delete the last remaining staff account.')
@@ -464,7 +460,7 @@ export function StaffPage({
     }
   }
 
-  const handleToggleStaffActive = (id: string) => {
+  const handleToggleStaffActive = (id: number | string) => {
     if (!setStaff) return
     setStaff(current =>
       current.map(item => {
@@ -1070,10 +1066,12 @@ export function StaffPage({
               <label className="mb-1.5 block text-[9px] font-bold text-[#60766f]">Assigned Role</label>
               <select
                 value={staffForm.role}
-                onChange={e => setStaffForm(current => ({ ...current, role: e.target.value }))}
+                onChange={e =>
+                  setStaffForm(current => ({ ...current, role: e.target.value as StaffRole }))
+                }
                 className="w-full rounded-xl border border-[#dce5e1] bg-white px-3 py-2.5 text-xs font-bold text-[#173b35] outline-none"
               >
-                {DEFAULT_STAFF_ROLES.map(role => (
+                {STAFF_ROLES.map(role => (
                   <option key={role} value={role}>
                     {role}
                   </option>

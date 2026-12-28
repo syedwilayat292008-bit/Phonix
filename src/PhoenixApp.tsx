@@ -23,13 +23,15 @@ import {
 import type {
   BusinessProfile,
   CartItem,
+  Invoice,
   KitchenOrder,
   Page,
   Product,
   StaffMember,
-  StockItem
+  StockItem,
 } from './lib/data'
-import { initialOrders, initialStock, products } from './lib/data'
+import { buildInvoiceNumber, initialOrders, initialStock, products } from './lib/data'
+import { STORAGE_KEYS, readStorage, writeStorage } from './lib/storage'
 import { ReceiptModal } from './components/UI'
 import { POSTerminal } from './pages/POS'
 import { KitchenPage } from './pages/Kitchen'
@@ -44,67 +46,6 @@ import { InvoicesPage } from './pages/Invoices'
 import { SettingsPage } from './pages/Settings'
 import { PaymentModal } from './components/PaymentModal'
 import { LoginPage } from './pages/Login'
-
-// ─── Unified Storage Keys & Types ─────────────────────────────────────────────
-
-export const STORAGE_KEYS = {
-  PROFILE: 'phoenix_profile',
-  PROFILE_LEGACY: 'phoenix-business-profile',
-  SETTINGS: 'phoenix_register_settings',
-  SETTINGS_LEGACY: 'phoenix-register-settings',
-  MENU: 'phoenix_menu_products',
-  MENU_LEGACY: 'phoenix-live-menu-products',
-  ORDERS: 'phoenix_orders',
-  ORDERS_LEGACY: 'phoenix-live-orders',
-  INVENTORY: 'phoenix_inventory',
-  INVENTORY_LEGACY: 'phoenix-live-stock',
-  INVOICES: 'phoenix_invoices',
-  STAFF: 'phoenix_staff',
-  STAFF_LEGACY: 'phoenix-live-staff',
-  TABLES: 'phoenix_tables',
-  TABLES_LEGACY: 'phoenix-live-tables',
-  SHIFT_OPEN: 'phoenix_shift_open',
-  SHIFT_OPEN_LEGACY: 'phoenix-shift-open',
-  SHIFT_HISTORY: 'phoenix_shift_history',
-  SHIFT_HISTORY_LEGACY: 'phoenix-shift-history',
-  ACTIVE_SESSION: 'phoenix_active_session',
-  ACTIVE_SESSION_LEGACY: 'phoenix-active-session',
-  NOTIFICATIONS: 'phoenix_read_notifications',
-  NOTIFICATIONS_LEGACY: 'phoenix-read-notifications',
-  RECIPES: 'phoenix_recipe_mappings',
-} as const
-
-export interface Invoice {
-  id: string
-  orderId: string
-  invoiceNumber: string
-  createdAt: number
-  date: string
-  time: string
-  table: string
-  source: string
-  cashier: string
-  customerName?: string
-  customerPhone?: string
-  subtotal: number
-  taxRate: number
-  taxAmount: number
-  discountRate: number
-  discountAmount: number
-  total: number
-  amountTendered?: number
-  changeAmount?: number
-  paymentMethod: string
-  status: 'Paid' | 'Refunded' | 'Cancelled'
-  items: Array<{
-    productId: number
-    name: string
-    qty: number
-    unitPrice: number
-    totalPrice: number
-    notes?: string
-  }>
-}
 
 type NavItem = { id: Page; label: string; icon: LucideIcon }
 
@@ -139,11 +80,9 @@ interface RegisterSettings {
 
 interface ActiveSession {
   loggedIn: boolean
-  staffId: number
+  staffId: number | string
   timestamp: number
 }
-
-// ─── Constants ────────────────────────────────────────────────────────────────
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'pos',       label: 'POS Terminal',         icon: LayoutGrid    },
@@ -170,7 +109,7 @@ const DEFAULT_SETTINGS: RegisterSettings = {
 
 const DEFAULT_STAFF: StaffMember = {
   id:          1,
-  name:        'Nora Reed',
+  name:        'Admin',
   role:        'Admin',
   pin:         '1234',
   active:      true,
@@ -179,44 +118,6 @@ const DEFAULT_STAFF: StaffMember = {
 }
 
 const SESSION_TIMEOUT = 8 * 60 * 60 * 1000 // 8 hours
-
-// ─── Dual Storage Helpers with Loop Prevention ────────────────────────────────
-
-function readStorage<T>(primaryKey: string, fallback: T, secondaryKey?: string): T {
-  try {
-    const rawPrimary = localStorage.getItem(primaryKey)
-    if (rawPrimary !== null && rawPrimary !== 'undefined') {
-      return JSON.parse(rawPrimary) as T
-    }
-    if (secondaryKey) {
-      const rawSecondary = localStorage.getItem(secondaryKey)
-      if (rawSecondary !== null && rawSecondary !== 'undefined') {
-        return JSON.parse(rawSecondary) as T
-      }
-    }
-    return fallback
-  } catch {
-    return fallback
-  }
-}
-
-function writeStorage<T>(primaryKey: string, value: T, secondaryKey?: string): boolean {
-  try {
-    const serialized = JSON.stringify(value)
-    const existing = localStorage.getItem(primaryKey)
-    if (existing === serialized) {
-      return false
-    }
-    localStorage.setItem(primaryKey, serialized)
-    if (secondaryKey) {
-      localStorage.setItem(secondaryKey, serialized)
-    }
-    window.dispatchEvent(new CustomEvent('phoenix:database-updated', { detail: { key: primaryKey } }))
-    return true
-  } catch {
-    return false
-  }
-}
 
 // ─── Notification Factory ─────────────────────────────────────────────────────
 
@@ -314,7 +215,7 @@ export default function PhoenixApp() {
     return true
   })
 
-  const [activeStaffId, setActiveStaffId] = useState<number>(() => {
+  const [activeStaffId, setActiveStaffId] = useState<number | string>(() => {
     const session = readStorage<ActiveSession | null>(STORAGE_KEYS.ACTIVE_SESSION, null, STORAGE_KEYS.ACTIVE_SESSION_LEGACY)
     return session?.staffId ?? (staff[0]?.id ?? 1)
   })
@@ -325,6 +226,18 @@ export default function PhoenixApp() {
   const [cart,               setCart]               = useState<CartItem[]>([])
   const [tax,                setTax]                = useState(settings.defaultTax)
   const [discount,           setDiscount]           = useState(settings.defaultDiscount)
+  const [prevDefaultTax,     setPrevDefaultTax]     = useState(settings.defaultTax)
+  const [prevDefaultDiscount, setPrevDefaultDiscount] = useState(settings.defaultDiscount)
+  // Adjust local tax/discount when the stored default changes (render-time reset,
+  // avoids a setState-in-effect cascade).
+  if (settings.defaultTax !== prevDefaultTax) {
+    setPrevDefaultTax(settings.defaultTax)
+    setTax(settings.defaultTax)
+  }
+  if (settings.defaultDiscount !== prevDefaultDiscount) {
+    setPrevDefaultDiscount(settings.defaultDiscount)
+    setDiscount(settings.defaultDiscount)
+  }
   const [posTable,           setPosTable]           = useState('Pickup')
   const [posGuests,          setPosGuests]          = useState(1)
   const [toast,              setToast]              = useState('')
@@ -337,7 +250,7 @@ export default function PhoenixApp() {
   const [draftSettings,      setDraftSettings]      = useState<RegisterSettings>(settings)
 
   const toastTimer   = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const lastActivity = useRef<number>(Date.now())
+  const lastActivity = useRef<number>(0)
 
   // ── Derived Values ──────────────────────────────────────────────────────────
 
@@ -351,14 +264,14 @@ export default function PhoenixApp() {
     [activeStaff]
   )
 
-  const tableOptions = useMemo<string[]>(() => {
+  const tableOptions: string[] = (() => {
     const saved = readStorage<Array<{ name: string }>>(STORAGE_KEYS.TABLES, [], STORAGE_KEYS.TABLES_LEGACY)
     const customNames = saved.map(t => t.name).filter(Boolean)
     if (customNames.length === 0) {
       return ['T-1', 'T-2', 'T-3', 'T-4', 'T-5', 'T-6', 'T-7', 'T-8', 'Pickup', 'Delivery']
     }
     return [...customNames, 'Pickup', 'Delivery']
-  }, [])
+  })()
 
   const subtotal = useMemo(() => cart.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 1), 0), [cart])
   
@@ -409,9 +322,6 @@ export default function PhoenixApp() {
       timestamp: Date.now(),
     }, STORAGE_KEYS.ACTIVE_SESSION_LEGACY)
   }, [loggedIn, activeStaffId])
-
-  useEffect(() => setTax(settings.defaultTax),           [settings.defaultTax])
-  useEffect(() => setDiscount(settings.defaultDiscount), [settings.defaultDiscount])
 
   // ── Multi-Tab / LAN Storage Sync (Loop Protected) ───────────────────────────
 
@@ -473,6 +383,7 @@ export default function PhoenixApp() {
   useEffect(() => {
     if (!loggedIn) return
 
+    lastActivity.current = Date.now()
     const trackActivity = () => { lastActivity.current = Date.now() }
 
     const checkTimeout = setInterval(() => {
@@ -546,7 +457,7 @@ export default function PhoenixApp() {
     })
   }, [])
 
-  const updateQty = useCallback((id: number, delta: number) => {
+  const updateQty = useCallback((id: number | string, delta: number) => {
     setCart(cur =>
       cur
         .map(i => i.id === id ? { ...i, qty: i.qty + delta } : i)
@@ -576,27 +487,38 @@ export default function PhoenixApp() {
     // Automatically detect source from POS table/type selection
     const orderSource = posTable === 'Delivery' ? 'Delivery' : (posTable === 'Pickup' ? 'Takeaway' : 'Dine in')
 
+    const now = Date.now()
     const newOrder: KitchenOrder = {
       id:            `K-${maxId + 1}`,
       table:         posTable,
       source:        orderSource,
-      placed:        new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      createdAt:     Date.now(),
+      serviceType:   orderSource,
+      placed:        new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      createdAt:     now,
+      timestamp:     now,
       elapsed:       0,
       status:        'Queued',
       subtotal,
       taxRate:       tax,
       taxAmount,
+      tax,
       discountRate:  discount,
       discountAmount,
+      discount,
       total:         grandTotal,
       paymentStatus: 'Unpaid',
       cashier:       activeStaff.name,
+      server:        activeStaff.name,
       items: cart.map(i => ({
         productId: i.baseProductId ?? i.id,
         name:      i.name,
         qty:       i.qty,
         unitPrice: i.price,
+        note:      i.note,
+        station:   i.station,
+        variantName: i.variantName,
+        category:  i.category,
+        completed: false,
       })),
     }
 
@@ -607,9 +529,11 @@ export default function PhoenixApp() {
         cart.forEach(cartItem => {
           if (!cartItem.recipe) return
           cartItem.recipe.forEach(ingredient => {
+            const ingredientId = ingredient.stockId ?? ingredient.ingredientId
             if (
-              ingredient.stockId === stockItem.id ||
-              (ingredient.stockName && ingredient.stockName.trim().toLowerCase() === stockItem.name.trim().toLowerCase())
+              ingredientId === stockItem.id ||
+              (ingredient.stockName && ingredient.stockName.trim().toLowerCase() === stockItem.name.trim().toLowerCase()) ||
+              (ingredient.name && ingredient.name.trim().toLowerCase() === stockItem.name.trim().toLowerCase())
             ) {
               used += (ingredient.quantity || 0) * (cartItem.qty || 1)
             }
@@ -665,10 +589,9 @@ export default function PhoenixApp() {
     // 1. Update live order queue
     setOrders(cur => cur.map(o => o.id === completedOrder.id ? completedOrder : o))
 
-    // 2. Automatically record sequential invoice
-    const savedInvoices = readStorage<Invoice[]>(STORAGE_KEYS.INVOICES, [])
-    const seqNumber = savedInvoices.length + 1001
-    const invoiceNum = `INV-${new Date().getFullYear().toString().slice(-2)}${String(seqNumber).padStart(4, '0')}`
+    // 2. Automatically record sequential invoice (max+1, never reuses numbers)
+    const savedInvoices = readStorage<Invoice[]>(STORAGE_KEYS.INVOICES, [], STORAGE_KEYS.INVOICES_LEGACY)
+    const invoiceNum = buildInvoiceNumber(savedInvoices)
 
     const newInvoice: Invoice = {
       id:             invoiceNum,
@@ -695,12 +618,17 @@ export default function PhoenixApp() {
         productId:  item.productId,
         name:       item.name,
         qty:        item.qty,
-        unitPrice:  item.unitPrice,
-        totalPrice: item.unitPrice * item.qty,
+        unitPrice:  item.unitPrice ?? 0,
+        totalPrice: (item.unitPrice ?? 0) * item.qty,
+        note:       item.note,
       })),
     }
 
-    writeStorage(STORAGE_KEYS.INVOICES, [newInvoice, ...savedInvoices.filter(i => i.orderId !== completedOrder.id)])
+    writeStorage(
+      STORAGE_KEYS.INVOICES,
+      [newInvoice, ...savedInvoices.filter(i => i.orderId !== completedOrder.id)],
+      STORAGE_KEYS.INVOICES_LEGACY
+    )
 
     // 3. Update product sales counts
     setMenuProducts(cur =>
@@ -817,6 +745,9 @@ export default function PhoenixApp() {
             onGuests={setPosGuests}
             onAdd={addProduct}
             onQty={updateQty}
+            onUpdateCartItem={(id, updater) =>
+              setCart((cur) => cur.map((item) => (item.id === id ? updater(item) : item)))
+            }
             onTax={setTax}
             onDiscount={setDiscount}
             onTransfer={transferToKitchen}

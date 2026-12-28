@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react'
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import type { Dispatch, SetStateAction } from 'react'
 import {
   Package,
   DollarSign,
@@ -16,103 +17,76 @@ import {
   FileJson,
   CheckCircle2,
   X,
-  Layers,
-  ChefHat,
-  Percent,
 } from 'lucide-react'
-
-// ─── Interfaces & Types ───────────────────────────────────────────────────────
-
-export interface InventoryItem {
-  id: string
-  name: string
-  category: string
-  currentStock: number
-  minStock: number
-  costPerUnit: number
-  unit: string
-  supplier?: string
-  supplierContact?: string
-  sku?: string
-}
-
-export interface RecipeIngredient {
-  ingredientId: string
-  quantity: number
-  unit: string
-}
-
-export interface ProductVariant {
-  id: string | number
-  name: string
-  price: number
-  recipeMultiplier?: number
-  recipe?: RecipeIngredient[]
-}
-
-export interface MenuProduct {
-  id: string | number
-  name: string
-  category: string
-  basePrice: number
-  itemType?: 'dish' | 'deal' | 'extra'
-  dealItems?: string[]
-  variants?: ProductVariant[]
-  recipe?: RecipeIngredient[]
-  preparationStation?: 'kitchen' | 'bar' | 'fryer' | 'grill' | 'pizza_oven'
-  inStock?: boolean
-  active?: boolean
-  prep?: string
-  tone?: string
-}
-
-interface InventoryPageProps {
-  inventory?: InventoryItem[]
-  menuProducts?: MenuProduct[]
-  currency?: string
-  onUpdateInventory?: (items: InventoryItem[]) => void
-  onUpdateProducts?: (products: MenuProduct[]) => void
-}
+import type { MenuVariant, Product, StockItem } from '../lib/data'
+import { normalizeProduct, normalizeStockItem } from '../lib/data'
+import { STORAGE_KEYS, readStorage, writeStorage } from '../lib/storage'
 
 // ─── Dynamic Currency Resolution Helper ───────────────────────────────────────
 
 function getStoredCurrency(): string {
   try {
     const raw =
-      localStorage.getItem('phoenix_business_profile') ||
-      localStorage.getItem('phoenix_profile')
+      localStorage.getItem(STORAGE_KEYS.PROFILE) || localStorage.getItem(STORAGE_KEYS.PROFILE_LEGACY)
     if (raw) {
       const parsed = JSON.parse(raw)
-      return parsed.currency || 'Rs.'
+      return parsed.currency || 'PKR'
     }
   } catch (e) {
     console.error('Error resolving currency:', e)
   }
-  return 'Rs.'
+  return 'PKR'
 }
 
 // ─── Main Inventory & Menu Catalog Component ──────────────────────────────────
 
+interface InventoryPageProps {
+  stock?: StockItem[]
+  setStock?: Dispatch<SetStateAction<StockItem[]>>
+  menuProducts?: Product[]
+  setMenuProducts?: Dispatch<SetStateAction<Product[]>>
+  notify?: (msg: string) => void
+}
+
 export function InventoryPage({
-  inventory: propInventory = [],
+  stock: propStock = [],
+  setStock: setStockProp,
   menuProducts: propProducts = [],
-  currency: propCurrency,
-  onUpdateInventory,
-  onUpdateProducts,
+  setMenuProducts: setMenuProductsProp,
 }: InventoryPageProps) {
   const [activeTab, setActiveTab] = useState<'stock' | 'dishes' | 'deals' | 'extras'>('stock')
-  const [items, setItems] = useState<InventoryItem[]>([])
-  const [products, setProducts] = useState<MenuProduct[]>([])
-  const [currency, setCurrency] = useState<string>(() => propCurrency || getStoredCurrency())
+  const [items, setItems] = useState<StockItem[]>(() => {
+    try {
+      const stored = readStorage<unknown[] | null>(
+        STORAGE_KEYS.INVENTORY,
+        null,
+        STORAGE_KEYS.INVENTORY_LEGACY
+      )
+      if (Array.isArray(stored)) return stored.map((item, idx) => normalizeStockItem(item, idx))
+    } catch {
+      /* fall through to prop fallback */
+    }
+    return propStock
+  })
+  const [products, setProducts] = useState<Product[]>(() => {
+    try {
+      const stored = readStorage<unknown[] | null>(STORAGE_KEYS.MENU, null, STORAGE_KEYS.MENU_LEGACY)
+      if (Array.isArray(stored)) return stored.map((p, idx) => normalizeProduct(p, idx))
+    } catch {
+      /* fall through to prop fallback */
+    }
+    return propProducts
+  })
+  const [currency, setCurrency] = useState<string>(() => getStoredCurrency())
   const [search, setSearch] = useState('')
   const [selectedCategory, setSelectedCategory] = useState('All')
   const [lowStockOnly, setLowStockOnly] = useState(false)
   const [notification, setNotification] = useState<string | null>(null)
 
   // Modals state
-  const [editingItem, setEditingItem] = useState<InventoryItem | null>(null)
+  const [editingItem, setEditingItem] = useState<StockItem | null>(null)
   const [isItemModalOpen, setIsItemModalOpen] = useState(false)
-  const [editingProduct, setEditingProduct] = useState<MenuProduct | null>(null)
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null)
   const [productModalType, setProductModalType] = useState<'dish' | 'deal' | 'extra'>('dish')
   const [isProductModalOpen, setIsProductModalOpen] = useState(false)
   const [isJsonModalOpen, setIsJsonModalOpen] = useState(false)
@@ -125,101 +99,37 @@ export function InventoryPage({
 
   // ─── Dynamic Storage Hydration ──────────────────────────────────────────────
 
-  const reloadData = () => {
-    // 1. Resolve Dynamic Currency
-    if (propCurrency) {
-      setCurrency(propCurrency)
-    } else {
-      setCurrency(getStoredCurrency())
-    }
+  const reloadData = useCallback(() => {
+    // 1. Resolve currency from the stored business profile
+    setCurrency(getStoredCurrency())
 
-    // 2. Inventory Items
+    // 2. Inventory items (canonical key first, legacy key for old installs)
     try {
-      const storedInv =
-        localStorage.getItem('phoenix_inventory') ||
-        localStorage.getItem('phoenix_inventory_items')
-      if (storedInv) {
-        const parsed = JSON.parse(storedInv)
-        if (Array.isArray(parsed)) {
-          setItems(
-            parsed.map((item: any, idx: number) => ({
-              id: String(item.id || `INV-${idx + 1}`),
-              name: item.name || '',
-              category: item.category || 'General',
-              currentStock: Number(item.currentStock ?? item.stock ?? item.stockLevel ?? 0),
-              minStock: Number(item.minStock ?? item.parTarget ?? item.parLevel ?? 0),
-              costPerUnit: Number(item.costPerUnit ?? item.unitCost ?? item.cost ?? 0),
-              unit: item.unit || 'pcs',
-              supplier: item.supplier || '',
-              supplierContact: item.supplierContact || '',
-              sku: item.sku || item.id || '',
-            }))
-          )
-        }
-      } else if (propInventory.length > 0) {
-        setItems(propInventory)
-      } else {
-        setItems([])
-      }
-
-      // 3. Menu Products
-      const storedProds =
-        localStorage.getItem('phoenix_menu_products') ||
-        localStorage.getItem('phoenix_menu') ||
-        localStorage.getItem('phoenix_products')
-
-      if (storedProds) {
-        const parsed = JSON.parse(storedProds)
-        if (Array.isArray(parsed)) {
-          setProducts(
-            parsed.map((p: any, idx: number) => {
-              let inferredType: 'dish' | 'deal' | 'extra' = p.itemType || 'dish'
-              const catLower = (p.category || '').toLowerCase()
-              const nameLower = (p.name || '').toLowerCase()
-
-              if (catLower.includes('deal') || nameLower.includes('deal') || (p.dealItems && p.dealItems.length > 0)) {
-                inferredType = 'deal'
-              } else if (
-                catLower.includes('extra') ||
-                catLower.includes('topping') ||
-                catLower.includes('sauce') ||
-                catLower.includes('addon') ||
-                nameLower.includes('extra')
-              ) {
-                inferredType = 'extra'
-              }
-
-              return {
-                ...p,
-                id: p.id ?? `PROD-${idx + 1}`,
-                name: p.name || '',
-                category: p.category || (inferredType === 'deal' ? 'Deals' : inferredType === 'extra' ? 'Extras' : 'General'),
-                itemType: inferredType,
-                basePrice: Number(p.basePrice ?? p.price ?? 0),
-                dealItems: Array.isArray(p.dealItems) ? p.dealItems : [],
-                recipe: Array.isArray(p.recipe) ? p.recipe : [],
-                variants: Array.isArray(p.variants) ? p.variants : [],
-                preparationStation: p.preparationStation || p.station || 'kitchen',
-                inStock: p.inStock !== false,
-                active: p.active !== false,
-              }
-            })
-          )
-        }
-      } else if (propProducts.length > 0) {
-        setProducts(propProducts)
-      } else {
-        setProducts([])
-      }
+      const storedInv = readStorage<unknown[] | null>(
+        STORAGE_KEYS.INVENTORY,
+        null,
+        STORAGE_KEYS.INVENTORY_LEGACY
+      )
+      setItems(Array.isArray(storedInv) ? storedInv.map((item, idx) => normalizeStockItem(item, idx)) : [])
     } catch (err) {
-      console.warn('Failed to parse storage data:', err)
+      console.warn('Failed to parse inventory storage:', err)
     }
-  }
 
-  useEffect(() => {
-    reloadData()
-  }, [propInventory, propProducts, propCurrency])
+    // 3. Menu products
+    try {
+      const storedProds = readStorage<unknown[] | null>(
+        STORAGE_KEYS.MENU,
+        null,
+        STORAGE_KEYS.MENU_LEGACY
+      )
+      setProducts(Array.isArray(storedProds) ? storedProds.map((p, idx) => normalizeProduct(p, idx)) : [])
+    } catch (err) {
+      console.warn('Failed to parse menu storage:', err)
+    }
+  }, [])
 
+  // Live sync with storage events (setState happens in event handlers, not the
+  // effect body, so this is render-safe). Mount data is hydrated lazily above.
   useEffect(() => {
     const handleSync = () => reloadData()
     window.addEventListener('storage', handleSync)
@@ -228,45 +138,45 @@ export function InventoryPage({
       window.removeEventListener('storage', handleSync)
       window.removeEventListener('phoenix:database-updated', handleSync)
     }
-  }, [])
+  }, [reloadData])
 
   // ─── Synchronized Persistence ───────────────────────────────────────────────
 
-  const saveInventory = (updatedItems: InventoryItem[]) => {
+  const saveInventory = (updatedItems: StockItem[]) => {
     setItems(updatedItems)
-    localStorage.setItem('phoenix_inventory', JSON.stringify(updatedItems))
-    localStorage.setItem('phoenix_inventory_items', JSON.stringify(updatedItems))
-    if (onUpdateInventory) onUpdateInventory(updatedItems)
-    window.dispatchEvent(new CustomEvent('phoenix:database-updated', { detail: { type: 'inventory' } }))
+    writeStorage(STORAGE_KEYS.INVENTORY, updatedItems, STORAGE_KEYS.INVENTORY_LEGACY)
+    if (setStockProp) setStockProp(updatedItems)
+    window.dispatchEvent(new CustomEvent('phoenix:database-updated', { detail: { key: STORAGE_KEYS.INVENTORY } }))
   }
 
-  const saveProducts = (updatedProducts: MenuProduct[]) => {
+  const saveProducts = (updatedProducts: Product[]) => {
     setProducts(updatedProducts)
-    localStorage.setItem('phoenix_menu_products', JSON.stringify(updatedProducts))
-    localStorage.setItem('phoenix_menu', JSON.stringify(updatedProducts))
-    if (onUpdateProducts) onUpdateProducts(updatedProducts)
-    window.dispatchEvent(new CustomEvent('phoenix:database-updated', { detail: { type: 'menu' } }))
+    writeStorage(STORAGE_KEYS.MENU, updatedProducts, STORAGE_KEYS.MENU_LEGACY)
+    if (setMenuProductsProp) setMenuProductsProp(updatedProducts)
+    window.dispatchEvent(new CustomEvent('phoenix:database-updated', { detail: { key: STORAGE_KEYS.MENU } }))
   }
 
   // Stock Adjustment (+ / -)
-  const adjustStock = (id: string, delta: number) => {
+  const adjustStock = (id: number | string, delta: number) => {
     const updated = items.map((it) =>
-      it.id === id ? { ...it, currentStock: Math.max(0, it.currentStock + delta) } : it
+      it.id === id ? { ...it, stock: Math.max(0, it.stock + delta) } : it
     )
     saveInventory(updated)
   }
 
   // Recipe Cost and Profit Margin computation
-  const calculateCost = (recipe?: RecipeIngredient[]) => {
+  const calculateCost = (recipe?: Product['recipe']) => {
     if (!recipe || recipe.length === 0) return 0
     return recipe.reduce((acc, r) => {
+      const ingredientId = r.ingredientId ?? r.stockId
       const match = items.find(
         (i) =>
-          i.id === r.ingredientId ||
-          i.sku === r.ingredientId ||
-          i.name.toLowerCase() === r.ingredientId.toLowerCase()
+          i.id === ingredientId ||
+          String(i.id) === String(ingredientId) ||
+          (r.stockName !== undefined && i.name.toLowerCase() === r.stockName.trim().toLowerCase()) ||
+          (r.name !== undefined && i.name.toLowerCase() === r.name.trim().toLowerCase())
       )
-      const unitCost = match ? match.costPerUnit : 0
+      const unitCost = match ? match.cost : 0
       return acc + unitCost * (r.quantity || 1)
     }, 0)
   }
@@ -305,8 +215,8 @@ export function InventoryPage({
 
   // Metrics
   const totalStockItems = items.length
-  const totalInventoryValue = items.reduce((acc, it) => acc + it.currentStock * it.costPerUnit, 0)
-  const lowStockCount = items.filter((it) => it.minStock > 0 && it.currentStock <= it.minStock).length
+  const totalInventoryValue = items.reduce((acc, it) => acc + it.stock * it.cost, 0)
+  const lowStockCount = items.filter((it) => it.par > 0 && it.stock <= it.par).length
   const totalDealsCount = dealProducts.length
   const totalExtrasCount = extraProducts.length
 
@@ -325,10 +235,10 @@ export function InventoryPage({
     return items.filter((it) => {
       const matchSearch =
         it.name.toLowerCase().includes(search.toLowerCase()) ||
-        it.id.toLowerCase().includes(search.toLowerCase()) ||
+        String(it.id).toLowerCase().includes(search.toLowerCase()) ||
         (it.supplier && it.supplier.toLowerCase().includes(search.toLowerCase()))
       const matchCat = selectedCategory === 'All' || it.category === selectedCategory
-      const matchLow = !lowStockOnly || (it.minStock > 0 && it.currentStock <= it.minStock)
+      const matchLow = !lowStockOnly || (it.par > 0 && it.stock <= it.par)
       return matchSearch && matchCat && matchLow
     })
   }, [items, search, selectedCategory, lowStockOnly])
@@ -373,30 +283,32 @@ export function InventoryPage({
         let importedMenu = 0
 
         if (Array.isArray(parsed)) {
-          if (
+          const isInventory =
             parsed.length > 0 &&
-            ('currentStock' in parsed[0] || 'costPerUnit' in parsed[0] || 'minStock' in parsed[0])
-          ) {
-            saveInventory(parsed)
+            ('stock' in parsed[0] || 'cost' in parsed[0] || 'par' in parsed[0])
+          if (isInventory) {
+            saveInventory(parsed.map((it: unknown, i: number) => normalizeStockItem(it, i)))
             importedInv = parsed.length
           } else {
-            saveProducts(parsed)
+            saveProducts(parsed.map((p: unknown, i: number) => normalizeProduct(p, i)))
             importedMenu = parsed.length
           }
         } else if (typeof parsed === 'object' && parsed !== null) {
           if (Array.isArray(parsed.inventory)) {
-            saveInventory(parsed.inventory)
+            saveInventory(
+              parsed.inventory.map((it: unknown, i: number) => normalizeStockItem(it, i))
+            )
             importedInv = parsed.inventory.length
           }
           if (Array.isArray(parsed.menu) || Array.isArray(parsed.products)) {
             const menuArray = parsed.menu || parsed.products
-            saveProducts(menuArray)
+            saveProducts(menuArray.map((p: unknown, i: number) => normalizeProduct(p, i)))
             importedMenu = menuArray.length
           }
         }
         showToast(`Imported ${importedInv} inventory items & ${importedMenu} menu items!`)
         setIsJsonModalOpen(false)
-      } catch (err) {
+      } catch {
         alert('Invalid JSON file format. Please upload a valid Phoenix Restro JSON file.')
       }
     }
@@ -720,12 +632,12 @@ export function InventoryPage({
                     </tr>
                   ) : (
                     filteredStock.map((item) => {
-                      const isLow = item.minStock > 0 && item.currentStock <= item.minStock
+                      const isLow = item.par > 0 && item.stock <= item.par
                       return (
                         <tr key={item.id} className="transition hover:bg-[#fbfcfc]">
                           <td className="px-5 py-3.5">
                             <p className="font-black text-[#172624]">{item.name}</p>
-                            <p className="text-[10px] text-[#718780]">{item.sku || item.id}</p>
+                            <p className="text-[10px] text-[#718780]">{item.id || item.id}</p>
                           </td>
                           <td className="px-4 py-3.5">
                             <span className="rounded-lg bg-[#eef3f0] px-2 py-0.5 text-[10px] font-bold text-[#173b35]">
@@ -739,7 +651,7 @@ export function InventoryPage({
                                   isLow ? 'text-[#c24621]' : 'text-[#172624]'
                                 }`}
                               >
-                                {item.currentStock.toLocaleString()} {item.unit}
+                                {item.stock.toLocaleString()} {item.unit}
                               </span>
                               {isLow && (
                                 <span className="rounded bg-[#feebe7] px-1.5 py-0.5 text-[9px] font-black text-[#c24621]">
@@ -749,14 +661,14 @@ export function InventoryPage({
                             </div>
                           </td>
                           <td className="px-4 py-3.5 font-semibold text-[#5a716a]">
-                            {item.minStock.toLocaleString()} {item.unit}
+                            {item.par.toLocaleString()} {item.unit}
                           </td>
                           <td className="px-4 py-3.5 font-bold text-[#172624]">
-                            {currency} {item.costPerUnit.toFixed(2)}
+                            {currency} {item.cost.toFixed(2)}
                           </td>
                           <td className="px-4 py-3.5 font-black text-[#173b35]">
                             {currency}{' '}
-                            {(item.currentStock * item.costPerUnit).toLocaleString(undefined, {
+                            {(item.stock * item.cost).toLocaleString(undefined, {
                               minimumFractionDigits: 2,
                               maximumFractionDigits: 2,
                             })}
@@ -1241,21 +1153,21 @@ function IngredientModal({
   onDelete,
   onClose,
 }: {
-  item: InventoryItem | null
+  item: StockItem | null
   currency: string
-  onSave: (item: InventoryItem) => void
-  onDelete: (id: string) => void
+  onSave: (item: StockItem) => void
+  onDelete: (id: number | string) => void
   onClose: () => void
 }) {
-  const [formData, setFormData] = useState<InventoryItem>(() => {
+  const [formData, setFormData] = useState<StockItem>(() => {
     return (
       item || {
         id: `INV-${Date.now()}`,
         name: '',
         category: '',
-        currentStock: 0,
-        minStock: 0,
-        costPerUnit: 0,
+        stock: 0,
+        par: 0,
+        cost: 0,
         unit: 'pcs',
         supplier: '',
         supplierContact: '',
@@ -1306,8 +1218,8 @@ function IngredientModal({
             <input
               type="number"
               step="any"
-              value={formData.currentStock}
-              onChange={(e) => setFormData({ ...formData, currentStock: parseFloat(e.target.value) || 0 })}
+              value={formData.stock}
+              onChange={(e) => setFormData({ ...formData, stock: parseFloat(e.target.value) || 0 })}
               className="w-full rounded-xl border border-[#cbdad4] bg-[#fcfdfd] px-3 py-2 font-bold outline-none"
             />
           </div>
@@ -1316,8 +1228,8 @@ function IngredientModal({
             <input
               type="number"
               step="any"
-              value={formData.minStock}
-              onChange={(e) => setFormData({ ...formData, minStock: parseFloat(e.target.value) || 0 })}
+              value={formData.par}
+              onChange={(e) => setFormData({ ...formData, par: parseFloat(e.target.value) || 0 })}
               className="w-full rounded-xl border border-[#cbdad4] bg-[#fcfdfd] px-3 py-2 font-bold outline-none"
             />
           </div>
@@ -1326,8 +1238,8 @@ function IngredientModal({
             <input
               type="number"
               step="any"
-              value={formData.costPerUnit}
-              onChange={(e) => setFormData({ ...formData, costPerUnit: parseFloat(e.target.value) || 0 })}
+              value={formData.cost}
+              onChange={(e) => setFormData({ ...formData, cost: parseFloat(e.target.value) || 0 })}
               className="w-full rounded-xl border border-[#cbdad4] bg-[#fcfdfd] px-3 py-2 font-bold outline-none"
             />
           </div>
@@ -1397,19 +1309,20 @@ function ProductOrDealModal({
   onSave,
   onClose,
 }: {
-  product: MenuProduct | null
+  product: Product | null
   itemType: 'dish' | 'deal' | 'extra'
   currency: string
-  inventory: InventoryItem[]
-  onSave: (product: MenuProduct) => void
+  inventory: StockItem[]
+  onSave: (product: Product) => void
   onClose: () => void
 }) {
-  const [formData, setFormData] = useState<MenuProduct>(() => {
+  const [formData, setFormData] = useState<Product>(() => {
     return (
       product || {
         id: `PROD-${Date.now()}`,
         name: '',
         category: itemType === 'deal' ? 'Deals' : itemType === 'extra' ? 'Extras' : '',
+        price: 0,
         basePrice: 0,
         itemType: itemType,
         dealItems: [],
@@ -1464,7 +1377,7 @@ function ProductOrDealModal({
     })
   }
 
-  const removeRecipeIngredient = (id: string) => {
+  const removeRecipeIngredient = (id: number | string | undefined) => {
     setFormData({
       ...formData,
       recipe: formData.recipe?.filter((r) => r.ingredientId !== id),
@@ -1473,7 +1386,7 @@ function ProductOrDealModal({
 
   const addVariant = () => {
     if (!variantName.trim()) return
-    const newVariant: ProductVariant = {
+    const newVariant: MenuVariant = {
       id: Date.now(),
       name: variantName.trim(),
       price: variantPrice || formData.basePrice || 0,
@@ -1690,7 +1603,7 @@ function ProductOrDealModal({
                     </span>
                     <button
                       type="button"
-                      onClick={() => removeRecipeIngredient(r.ingredientId)}
+                      onClick={() => removeRecipeIngredient(r.ingredientId ?? r.stockId)}
                       className="text-gray-400 hover:text-red-500"
                     >
                       <Trash2 size={12} />

@@ -1,31 +1,23 @@
 import React, { useMemo, useState, useEffect } from 'react'
 import {
   AlertCircle,
-  Calendar,
   CheckCircle2,
   ChevronDown,
-  Clock,
   DollarSign,
-  Download,
   Eye,
   FileSpreadsheet,
   FileText,
-  Filter,
-  Hash,
-  MapPin,
-  Phone,
   Printer,
   Receipt,
   RotateCcw,
   Search,
   Tag,
-  User,
-  Utensils,
   X,
 } from 'lucide-react'
 import { Field, StatCard } from '../components/UI'
-import type { KitchenOrder } from '../lib/data'
+import type { KitchenOrder, OrderItem, RecipeIngredient } from '../lib/data'
 import { money } from '../lib/data'
+import { STORAGE_KEYS, readStorage, writeStorage } from '../lib/storage'
 import {
   printThermalReceipt,
   printA4Invoice,
@@ -59,14 +51,39 @@ export function InvoicesPage({
   const [serviceFilter, setServiceFilter] = useState<ServiceFilter>('All')
 
   // Dynamic Business Profile (No Hardcoded Fallbacks)
-  const [businessProfile, setBusinessProfile] = useState<PrintBusinessProfile>({
-    name: 'Phoenix Restro',
-    tagline: 'Restaurant & Bar',
-    address: '',
-    phone: '',
-    taxNumber: '',
-    currency: 'Rs.',
-    receiptFooterMessage: 'Thank you for your visit!',
+  const [businessProfile, setBusinessProfile] = useState<PrintBusinessProfile>(() => {
+    try {
+      const stored =
+        localStorage.getItem('phoenix_profile') ||
+        localStorage.getItem('phoenix_business_profile')
+      if (stored) {
+        const p = JSON.parse(stored)
+        return {
+          name: p.name || p.restaurantName || '',
+          tagline: p.tagline || p.branch || '',
+          address: p.address || '',
+          phone: p.phone || p.contact || '',
+          taxNumber: p.taxNumber || p.ntn || p.strn || p.gstin || '',
+          fbrPosId: p.fbrPosId || '',
+          currency: p.currency || 'Rs.',
+          receiptFooterMessage: p.receiptFooterMessage || '',
+          logoUrl: p.logoUrl || '',
+        }
+      }
+    } catch (e) {
+      console.error('Error loading business profile:', e)
+    }
+    return {
+      name: '',
+      tagline: '',
+      address: '',
+      phone: '',
+      taxNumber: '',
+      fbrPosId: '',
+      currency: 'Rs.',
+      receiptFooterMessage: '',
+      logoUrl: '',
+    }
   })
 
   // Modal & Preview State
@@ -102,7 +119,6 @@ export function InvoicesPage({
   }
 
   useEffect(() => {
-    loadProfile()
     const handleSync = () => loadProfile()
     window.addEventListener('storage', handleSync)
     window.addEventListener('phoenix:database-updated', handleSync)
@@ -122,7 +138,7 @@ export function InvoicesPage({
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime()
 
     return (orders || []).filter((order) => {
-      const orderTime = order.paidTimestamp || new Date(order.timestamp).getTime() || Date.now()
+      const orderTime = order.paidTimestamp || new Date(order.timestamp ?? order.createdAt).getTime()
 
       // Date Range Match
       let matchesDate = true
@@ -212,30 +228,29 @@ export function InvoicesPage({
           (order.table?.toLowerCase().includes('pickup') ? 'Takeaway' : 'Dine-In'),
         tableNumber: order.table,
         cashierName: order.server || staffName,
-        dateTime: order.paidTimestamp ? new Date(order.paidTimestamp) : order.timestamp,
+        dateTime: order.paidTimestamp ? new Date(order.paidTimestamp) : new Date(order.timestamp ?? order.createdAt),
         customer: {
           name: order.customerName,
           phone: order.customerPhone,
           address: order.customerAddress,
         },
-        items: rawItems.map((it: any) => {
-          const qty = Number(it.quantity || it.qty || 1)
-          const price = Number(it.price || 0)
+        items: rawItems.map((it) => {
+          const qty = Number(it.qty || 1)
+          const price = Number(it.unitPrice || 0)
           return {
-            id: String(it.id || it.name),
+            id: String(it.productId ?? it.name),
             name: it.name,
-            variant: it.variant || it.variantName,
+            variant: it.variantName,
             quantity: qty,
             unitPrice: price,
             totalPrice: price * qty,
-            kitchenNotes: it.notes || it.note,
+            kitchenNotes: it.note,
             selectedFlavors: it.selectedFlavors,
             extras: it.extras,
           }
         }),
         subtotal: Number(
-          order.subtotal ||
-            rawItems.reduce((s, i: any) => s + (i.price || 0) * (i.quantity || i.qty || 1), 0)
+          order.subtotal || rawItems.reduce((s, i) => s + (i.unitPrice || 0) * (i.qty || 1), 0)
         ),
         discountAmount: Number(order.discount || 0),
         taxAmount: Number(order.tax || 0),
@@ -265,7 +280,7 @@ export function InvoicesPage({
         orderType: order.serviceType || 'Dine-In',
         tableNumber: order.table,
         cashierName: order.server || staffName,
-        dateTime: order.paidTimestamp ? new Date(order.paidTimestamp) : order.timestamp,
+        dateTime: order.paidTimestamp ? new Date(order.paidTimestamp) : new Date(order.timestamp ?? order.createdAt),
         status:
           order.paymentStatus === 'Paid'
             ? 'PAID'
@@ -277,25 +292,24 @@ export function InvoicesPage({
           phone: order.customerPhone,
           address: order.customerAddress,
         },
-        items: rawItems.map((it: any) => {
-          const qty = Number(it.quantity || it.qty || 1)
-          const price = Number(it.price || 0)
+        items: rawItems.map((it) => {
+          const qty = Number(it.qty || 1)
+          const price = Number(it.unitPrice || 0)
           return {
-            id: String(it.id || it.name),
+            id: String(it.productId ?? it.name),
             name: it.name,
-            variant: it.variant || it.variantName,
+            variant: it.variantName,
             category: it.category,
             quantity: qty,
             unitPrice: price,
             totalPrice: price * qty,
-            kitchenNotes: it.notes || it.note,
+            kitchenNotes: it.note,
             selectedFlavors: it.selectedFlavors,
             extras: it.extras,
           }
         }),
         subtotal: Number(
-          order.subtotal ||
-            rawItems.reduce((s, i: any) => s + (i.price || 0) * (i.quantity || i.qty || 1), 0)
+          order.subtotal || rawItems.reduce((s, i) => s + (i.unitPrice || 0) * (i.qty || 1), 0)
         ),
         discountAmount: Number(order.discount || 0),
         taxAmount: Number(order.tax || 0),
@@ -346,7 +360,7 @@ export function InvoicesPage({
       `"${order.customerName || 'Walk-In'}"`,
       `"${order.customerPhone || ''}"`,
       `"${order.server || ''}"`,
-      order.items?.reduce((s, i) => s + (i.quantity || i.qty || 1), 0) || 0,
+      order.items?.reduce((s, i) => s + (i.qty || 1), 0) || 0,
       order.paymentMethod || 'Cash',
       (order.subtotal || order.total).toFixed(2),
       (order.discount || 0).toFixed(2),
@@ -395,89 +409,95 @@ export function InvoicesPage({
       )
     }
 
-    // 2. Persist to phoenix_orders in localStorage
+    // 2. Persist refund to orders via the shared storage layer
     try {
-      const rawOrders = localStorage.getItem('phoenix_orders')
-      if (rawOrders) {
-        const parsedOrders = JSON.parse(rawOrders)
-        if (Array.isArray(parsedOrders)) {
-          const updated = parsedOrders.map((o: any) =>
-            String(o.id) === String(targetId)
-              ? {
-                  ...o,
-                  paymentStatus: 'Refunded',
-                  status: 'Cancelled',
-                  refundReason: cleanReason,
-                  refundedAt: timestampStr,
-                  refundedBy: staffName,
-                }
-              : o
-          )
-          localStorage.setItem('phoenix_orders', JSON.stringify(updated))
-        }
+      const storedOrders = readStorage<Record<string, unknown>[] | null>(
+        STORAGE_KEYS.ORDERS,
+        null,
+        STORAGE_KEYS.ORDERS_LEGACY
+      )
+      if (Array.isArray(storedOrders)) {
+        const updated = storedOrders.map((o) =>
+          String(o.id) === String(targetId)
+            ? {
+                ...o,
+                paymentStatus: 'Refunded',
+                status: 'Cancelled',
+                refundReason: cleanReason,
+                refundedAt: timestampStr,
+                refundedBy: staffName,
+              }
+            : o
+        )
+        writeStorage(STORAGE_KEYS.ORDERS, updated, STORAGE_KEYS.ORDERS_LEGACY)
       }
     } catch (e) {
-      console.error('Error persisting refund to phoenix_orders:', e)
+      console.error('Error persisting refund to orders:', e)
     }
 
-    // 3. Persist to phoenix_invoices in localStorage
+    // 3. Persist refund to invoices via the shared storage layer
     try {
-      const rawInvoices = localStorage.getItem('phoenix_invoices')
-      if (rawInvoices) {
-        const parsedInvoices = JSON.parse(rawInvoices)
-        if (Array.isArray(parsedInvoices)) {
-          const updatedInv = parsedInvoices.map((inv: any) =>
-            String(inv.id) === String(targetId) ||
-            String(inv.invoiceNumber) === String(targetId)
-              ? {
-                  ...inv,
-                  paymentStatus: 'Refunded',
-                  status: 'CANCELLED',
-                  refundReason: cleanReason,
-                  refundedAt: timestampStr,
-                  refundedBy: staffName,
-                }
-              : inv
-          )
-          localStorage.setItem('phoenix_invoices', JSON.stringify(updatedInv))
-        }
+      const storedInvoices = readStorage<Record<string, unknown>[] | null>(
+        STORAGE_KEYS.INVOICES,
+        null,
+        STORAGE_KEYS.INVOICES_LEGACY
+      )
+      if (Array.isArray(storedInvoices)) {
+        const updatedInv = storedInvoices.map((inv) =>
+          String(inv.id) === String(targetId) ||
+          String(inv.invoiceNumber) === String(targetId)
+            ? {
+                ...inv,
+                paymentStatus: 'Refunded',
+                status: 'CANCELLED',
+                refundReason: cleanReason,
+                refundedAt: timestampStr,
+                refundedBy: staffName,
+              }
+            : inv
+        )
+        writeStorage(STORAGE_KEYS.INVOICES, updatedInv, STORAGE_KEYS.INVOICES_LEGACY)
       }
     } catch (e) {
-      console.error('Error persisting refund to phoenix_invoices:', e)
+      console.error('Error persisting refund to invoices:', e)
     }
 
-    // 4. Restore Raw Inventory Quantities (If recipes were mapped)
+    // 4. Restore inventory quantities (if recipes were mapped) via the shared layer
     try {
-      const rawInv =
-        localStorage.getItem('phoenix_inventory') ||
-        localStorage.getItem('phoenix_inventory_items')
-      if (rawInv && showRefundModal.items && showRefundModal.items.length > 0) {
-        const invList = JSON.parse(rawInv)
-        if (Array.isArray(invList)) {
-          let inventoryRestored = false
-          showRefundModal.items.forEach((item: any) => {
-            if (item.recipe && Array.isArray(item.recipe)) {
-              item.recipe.forEach((rec: any) => {
-                const ingId = rec.ingredientId || rec.id
-                const qtyToRestore =
-                  (Number(rec.quantity) || 0) * Number(item.quantity || item.qty || 1)
-                const targetIng = invList.find(
-                  (i: any) =>
-                    i.id === ingId ||
-                    i.sku === ingId ||
-                    i.name?.toLowerCase() === rec.name?.toLowerCase()
-                )
-                if (targetIng && typeof targetIng.currentStock === 'number') {
-                  targetIng.currentStock += qtyToRestore
+      const invList = readStorage<Record<string, unknown>[] | null>(
+        STORAGE_KEYS.INVENTORY,
+        null,
+        STORAGE_KEYS.INVENTORY_LEGACY
+      )
+      if (Array.isArray(invList) && showRefundModal.items && showRefundModal.items.length > 0) {
+        let inventoryRestored = false
+        showRefundModal.items.forEach((item) => {
+          const itemRecipe = (item as OrderItem & { recipe?: RecipeIngredient[] }).recipe
+          if (itemRecipe && Array.isArray(itemRecipe)) {
+            itemRecipe.forEach((rec: RecipeIngredient) => {
+              const ingId = rec.ingredientId ?? rec.stockId
+              const qtyToRestore = (Number(rec.quantity) || 0) * Number(item.qty || 1)
+              const targetIng = invList.find(
+                (i) =>
+                  i.id === ingId ||
+                  String(i.id) === String(ingId) ||
+                  (rec.stockName !== undefined &&
+                    String(i.name).toLowerCase() === rec.stockName.trim().toLowerCase()) ||
+                  (rec.name !== undefined &&
+                    String(i.name).toLowerCase() === rec.name.trim().toLowerCase())
+              )
+              if (targetIng) {
+                const stockKey = 'stock' in targetIng ? 'stock' : 'currentStock'
+                if (typeof targetIng[stockKey] === 'number') {
+                  targetIng[stockKey] = (Number(targetIng[stockKey]) || 0) + qtyToRestore
                   inventoryRestored = true
                 }
-              })
-            }
-          })
-          if (inventoryRestored) {
-            localStorage.setItem('phoenix_inventory', JSON.stringify(invList))
-            localStorage.setItem('phoenix_inventory_items', JSON.stringify(invList))
+              }
+            })
           }
+        })
+        if (inventoryRestored) {
+          writeStorage(STORAGE_KEYS.INVENTORY, invList, STORAGE_KEYS.INVENTORY_LEGACY)
         }
       }
     } catch (e) {
@@ -660,7 +680,7 @@ export function InvoicesPage({
             <tbody>
               {filteredOrders.map((order) => {
                 const itemCount =
-                  order.items?.reduce((sum, item) => sum + (item.quantity || item.qty || 1), 0) || 0
+                  order.items?.reduce((sum, item) => sum + (item.qty || 1), 0) || 0
                 const isPaid = order.paymentStatus === 'Paid'
                 const isRefunded = order.paymentStatus === 'Refunded'
 
@@ -849,17 +869,17 @@ export function InvoicesPage({
                   </thead>
                   <tbody>
                     {(selectedInvoice.items || []).map((item, idx) => {
-                      const qty = Number(item.quantity || item.qty || 1)
-                      const price = Number(item.price || 0)
+                      const qty = Number(item.qty || 1)
+                      const price = Number(item.unitPrice || 0)
                       return (
                         <tr key={idx} className="border-t border-[#edf1ef]">
                           <td className="px-4 py-2.5">
                             <b className="text-[#173b35]">{item.name}</b>
-                            {item.variant && (
-                              <span className="ml-1 text-[8px] text-[#81948f]">({item.variant})</span>
+                            {item.variantName && (
+                              <span className="ml-1 text-[8px] text-[#81948f]">({item.variantName})</span>
                             )}
-                            {item.notes && (
-                              <p className="text-[7px] text-[#788e88] italic">• {item.notes}</p>
+                            {item.note && (
+                              <p className="text-[7px] text-[#788e88] italic">• {item.note}</p>
                             )}
                           </td>
                           <td className="text-center font-bold text-[#173b35]">{qty}</td>

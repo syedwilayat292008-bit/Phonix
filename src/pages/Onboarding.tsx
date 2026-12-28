@@ -25,7 +25,17 @@ import {
   UtensilsCrossed,
   WalletCards,
 } from 'lucide-react'
-import type { BusinessProfile } from '../lib/data'
+import type {
+  BusinessProfile,
+  DiningTable,
+  Invoice,
+  KitchenOrder,
+  Product,
+  StaffMember,
+  StockItem,
+} from '../lib/data'
+import { normalizeProduct, normalizeStockItem } from '../lib/data'
+import { STORAGE_KEYS, writeStorage } from '../lib/storage'
 
 const restaurantTypes = [
   'Fast Food',
@@ -80,13 +90,13 @@ interface ParsedBackupData {
     receiptFooter?: string
   }
   profile?: BusinessProfile
-  inventory?: any[]
-  menuProducts?: any[]
-  recipeMappings?: Record<string, any>
-  invoices?: any[]
-  orders?: any[]
-  tables?: any[]
-  staff?: any[]
+  inventory?: StockItem[]
+  menuProducts?: Product[]
+  recipeMappings?: Record<string, unknown>
+  invoices?: Invoice[]
+  orders?: KitchenOrder[]
+  tables?: DiningTable[]
+  staff?: StaffMember[]
   version?: string
   exportDate?: string
   type?: string
@@ -176,7 +186,7 @@ export function Onboarding({
         }))
 
         setMode('import-preview')
-      } catch (err) {
+      } catch {
         setError('Could not parse JSON file. Please ensure it is clean, valid JSON format.')
       }
     }
@@ -194,36 +204,49 @@ export function Onboarding({
       return
     }
 
-    const rawProf = importedData.restaurantProfile || importedData.profile || {}
+    // Imported profiles may use legacy field names — read tolerantly from a record.
+    const rawProf = (
+      importedData.restaurantProfile || importedData.profile || {}
+    ) as Record<string, unknown>
     const finalProfile: BusinessProfile = {
-      companyName: rawProf.name || rawProf.companyName || profile.companyName || 'Cheese Bar',
-      restaurantType: rawProf.restaurantType || profile.restaurantType || 'Fast Food',
-      phone: rawProf.phone || rawProf.whatsapp || profile.phone || '',
-      address: [rawProf.address, rawProf.city].filter(Boolean).join(', ') || profile.address || '',
-      currency: rawProf.currency || profile.currency || 'PKR',
-      logo: rawProf.logo || profile.logo || '',
+      companyName:
+        String(rawProf.name ?? rawProf.companyName ?? profile.companyName ?? ''),
+      restaurantType: String(rawProf.restaurantType ?? profile.restaurantType ?? ''),
+      phone: String(rawProf.phone ?? rawProf.whatsapp ?? profile.phone ?? ''),
+      address:
+        [rawProf.address, rawProf.city].filter(Boolean).join(', ') ||
+        profile.address ||
+        '',
+      currency: String(rawProf.currency ?? profile.currency ?? 'PKR'),
+      logo: String(rawProf.logo ?? profile.logo ?? ''),
       ownerName: importOwner.trim() || 'Admin',
       staffPin: finalPin,
     }
 
-    // Hydrate localStorage datasets so POS, Kitchen, Tables, and Inventory boot up ready
+    // Hydrate localStorage datasets so POS, Kitchen, Tables, and Inventory boot up ready.
+    // Normalize every imported record into the canonical schema before persisting.
     try {
-      if (importedData.menuProducts && Array.isArray(importedData.menuProducts)) {
-        localStorage.setItem('phoenix_menu_products', JSON.stringify(importedData.menuProducts))
+      if (Array.isArray(importedData.menuProducts)) {
+        const menu = importedData.menuProducts.map((p, i) => normalizeProduct(p, i))
+        writeStorage(STORAGE_KEYS.MENU, menu, STORAGE_KEYS.MENU_LEGACY)
       }
-      if (importedData.inventory && Array.isArray(importedData.inventory)) {
-        localStorage.setItem('phoenix_inventory', JSON.stringify(importedData.inventory))
+      if (Array.isArray(importedData.inventory)) {
+        const stock = importedData.inventory.map((it, i) => normalizeStockItem(it, i))
+        writeStorage(STORAGE_KEYS.INVENTORY, stock, STORAGE_KEYS.INVENTORY_LEGACY)
       }
-      if (importedData.recipeMappings) {
-        localStorage.setItem('phoenix_recipe_mappings', JSON.stringify(importedData.recipeMappings))
+      if (Array.isArray(importedData.invoices)) {
+        writeStorage(STORAGE_KEYS.INVOICES, importedData.invoices, STORAGE_KEYS.INVOICES_LEGACY)
       }
-      if (importedData.invoices && Array.isArray(importedData.invoices)) {
-        localStorage.setItem('phoenix_invoices', JSON.stringify(importedData.invoices))
+      if (Array.isArray(importedData.tables)) {
+        writeStorage(STORAGE_KEYS.TABLES, importedData.tables, STORAGE_KEYS.TABLES_LEGACY)
       }
-      if (importedData.tables && Array.isArray(importedData.tables)) {
-        localStorage.setItem('phoenix_tables', JSON.stringify(importedData.tables))
+      if (Array.isArray(importedData.orders)) {
+        writeStorage(STORAGE_KEYS.ORDERS, importedData.orders, STORAGE_KEYS.ORDERS_LEGACY)
       }
-      localStorage.setItem('phoenix_profile', JSON.stringify(finalProfile))
+      if (Array.isArray(importedData.staff)) {
+        writeStorage(STORAGE_KEYS.STAFF, importedData.staff, STORAGE_KEYS.STAFF_LEGACY)
+      }
+      writeStorage(STORAGE_KEYS.PROFILE, finalProfile, STORAGE_KEYS.PROFILE_LEGACY)
     } catch (e) {
       console.warn('Storage quota warning while restoring database:', e)
     }

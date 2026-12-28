@@ -1,20 +1,14 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useCallback } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import {
   Check,
-  ChefHat,
-  Filter,
   KeyRound,
-  Lock,
   Pencil,
   Plus,
   Search,
-  Shield,
-  ShieldAlert,
   ShieldCheck,
   Trash2,
   UserCheck,
-  UserCog,
   UserRound,
   Users,
   X
@@ -39,7 +33,8 @@ const pageLabels: Record<Page, string> = {
   expenses: 'Expenses',
   staff: 'Staff & Team',
   shifts: 'Shifts & Register',
-  invoices: 'Invoices & Receipts'
+  invoices: 'Invoices & Receipts',
+  settings: 'Settings',
 }
 
 const roleColors: Record<StaffRole, string> = {
@@ -64,7 +59,7 @@ const avatarColorOptions = [
 interface StaffPageProps {
   staff: StaffMember[]
   setStaff: Dispatch<SetStateAction<StaffMember[]>>
-  activeStaffId: number
+  activeStaffId: number | string
   onSwitch: (staff: StaffMember) => void
   notify: (message: string) => void
 }
@@ -104,7 +99,10 @@ export function StaffPage({
       setStaff(current => current.map(item => (item.id === memberData.id ? memberData : item)))
       notify(`${memberData.name} profile updated`)
     } else {
-      const nextId = staff.length > 0 ? Math.max(...staff.map(item => item.id), 0) + 1 : 1
+      const nextId =
+        staff.length > 0
+          ? Math.max(...staff.map(item => item.id).filter(id => typeof id === 'number'), 0) + 1
+          : 1
       const newMember: StaffMember = {
         ...memberData,
         id: nextId
@@ -381,14 +379,14 @@ export function StaffPinModal({
   const [pin, setPin] = useState('')
   const [error, setError] = useState('')
 
-  const submit = () => {
+  const submit = useCallback(() => {
     if (pin !== member.pin) {
       setPin('')
       setError('Incorrect security PIN. Please try again.')
       return
     }
     onSuccess()
-  }
+  }, [pin, member.pin, onSuccess])
 
   // Support physical keyboard typing
   useEffect(() => {
@@ -405,7 +403,7 @@ export function StaffPinModal({
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [pin, member.pin])
+  }, [pin, member.pin, submit, onClose])
 
   return (
     <div className="fixed inset-0 z-[80] grid place-items-center bg-[#0b1c19]/65 p-4 backdrop-blur-sm animate-in fade-in duration-150">

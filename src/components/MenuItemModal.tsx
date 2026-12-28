@@ -1,85 +1,61 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
 import {
   X,
   Plus,
   Trash2,
-  ChefHat,
   UtensilsCrossed,
-  Flame,
-  Layers,
-  Sparkles,
   Save,
-  Check,
   AlertCircle,
 } from 'lucide-react'
-
-export interface MenuItemVariant {
-  id: string
-  name: string
-  price: number
-}
-
-export interface RecipeIngredient {
-  ingredientId: string
-  quantity: number
-  unit: string
-}
-
-export interface MenuItem {
-  id: string
-  name: string
-  category: string
-  basePrice: number
-  taxRate?: number
-  preparationStation?: 'oven' | 'grill' | 'fryer' | 'bar' | 'kitchen' | 'pantry'
-  description?: string
-  variants?: MenuItemVariant[]
-  recipe?: RecipeIngredient[]
-}
+import type { MenuVariant, Product, RecipeIngredient } from '../lib/data'
 
 interface MenuItemModalProps {
   isOpen: boolean
-  product?: MenuItem | null
-  inventory?: any[]
+  product?: Product | null
+  inventory?: { id: number | string; name?: string; unit?: string }[]
   categories?: string[]
-  onSave: (product: MenuItem) => void
+  onSave: (product: Product) => void
   onClose: () => void
 }
 
-const defaultCategories = ['Pizza Bar', 'Burgers', 'Wraps', 'Calzone Pizza', 'Crispy Bar', 'Fries', 'Drinks Bar', 'Extras', 'Deals']
 const preparationStations = ['oven', 'grill', 'fryer', 'bar', 'kitchen', 'pantry'] as const
 
 export function MenuItemModal({
   isOpen,
   product,
   inventory = [],
-  categories = defaultCategories,
+  categories = [],
   onSave,
   onClose,
 }: MenuItemModalProps) {
-  if (!isOpen) return null
-
   const [name, setName] = useState('')
-  const [category, setCategory] = useState(categories[0] || 'Pizza Bar')
+  const [category, setCategory] = useState('')
   const [basePrice, setBasePrice] = useState<number>(0)
-  const [preparationStation, setPreparationStation] = useState<'oven' | 'grill' | 'fryer' | 'bar' | 'kitchen' | 'pantry'>('kitchen')
+  const [preparationStation, setPreparationStation] = useState<(typeof preparationStations)[number]>('kitchen')
   const [description, setDescription] = useState('')
-  const [variants, setVariants] = useState<MenuItemVariant[]>([])
+  const [variants, setVariants] = useState<MenuVariant[]>([])
   const [recipe, setRecipe] = useState<RecipeIngredient[]>([])
   const [error, setError] = useState('')
 
-  useEffect(() => {
+  // Sync form fields from the product prop. Render-phase state adjustment
+  // (tracked via state, not a ref) to avoid both setState-in-effect and
+  // refs-during-render.
+  const [synced, setSynced] = useState<{ productId: string | null; cats: string } | null>(null)
+  const productId = product ? String(product.id) : null
+  const catsKey = categories.join('\u0000')
+  if (synced?.productId !== productId || synced?.cats !== catsKey) {
+    setSynced({ productId, cats: catsKey })
     if (product) {
       setName(product.name || '')
-      setCategory(product.category || categories[0] || 'Pizza Bar')
+      setCategory(product.category || categories[0] || '')
       setBasePrice(product.basePrice || 0)
-      setPreparationStation(product.preparationStation || 'kitchen')
+      setPreparationStation((product.preparationStation as (typeof preparationStations)[number]) || 'kitchen')
       setDescription(product.description || '')
       setVariants(product.variants ? [...product.variants] : [])
       setRecipe(product.recipe ? [...product.recipe] : [])
     } else {
       setName('')
-      setCategory(categories[0] || 'Pizza Bar')
+      setCategory(categories[0] || '')
       setBasePrice(0)
       setPreparationStation('kitchen')
       setDescription('')
@@ -87,17 +63,19 @@ export function MenuItemModal({
       setRecipe([])
     }
     setError('')
-  }, [product, categories])
+  }
+
+  if (!isOpen) return null
 
   // Variant Helpers
   const addVariant = () => {
     setVariants((prev) => [
       ...prev,
-      { id: `VAR-${Date.now()}`, name: 'New Size', price: basePrice || 0 },
+      { id: `VAR-${Date.now()}`, name: 'New Size', price: basePrice || 0, recipeMultiplier: 1 },
     ])
   }
 
-  const updateVariant = (index: number, field: keyof MenuItemVariant, val: any) => {
+  const updateVariant = (index: number, field: keyof MenuVariant, val: string | number) => {
     setVariants((prev) => {
       const copy = [...prev]
       copy[index] = { ...copy[index], [field]: val }
@@ -118,7 +96,7 @@ export function MenuItemModal({
     ])
   }
 
-  const updateRecipeItem = (index: number, field: keyof RecipeIngredient, val: any) => {
+  const updateRecipeItem = (index: number, field: keyof RecipeIngredient, val: string | number) => {
     setRecipe((prev) => {
       const copy = [...prev]
       if (field === 'ingredientId') {
@@ -153,12 +131,12 @@ export function MenuItemModal({
       return
     }
 
-    const payload: MenuItem = {
+    const payload: Product = {
       id: product?.id || `ITEM-${Date.now()}`,
       name: name.trim(),
       category,
+      price: Number(basePrice),
       basePrice: Number(basePrice),
-      taxRate: 0,
       preparationStation,
       description: description.trim(),
       variants: variants.length > 0 ? variants : undefined,
@@ -246,7 +224,7 @@ export function MenuItemModal({
               <label className="mb-1 block text-xs font-bold text-[#536c65]">Kitchen Display Station</label>
               <select
                 value={preparationStation}
-                onChange={(e) => setPreparationStation(e.target.value as any)}
+                onChange={(e) => setPreparationStation(e.target.value as (typeof preparationStations)[number])}
                 className="w-full rounded-xl border border-[#cbdad4] bg-[#fcfdfd] px-3.5 py-2.5 text-xs font-bold text-[#172624] outline-none focus:border-[#f36b2b]"
               >
                 {preparationStations.map((stn) => (

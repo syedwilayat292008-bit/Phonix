@@ -7,8 +7,6 @@ import {
   CreditCard,
   DollarSign,
   Download,
-  Eye,
-  FileSpreadsheet,
   Layers,
   PackageOpen,
   Printer,
@@ -19,11 +17,11 @@ import {
   Split,
   TrendingDown,
   TrendingUp,
-  Wallet,
   Wifi,
 } from 'lucide-react'
 import type { ExpenseItem, KitchenOrder, Product, StockItem } from '../lib/data'
 import { money } from '../lib/data'
+import { STORAGE_KEYS, readStorage } from '../lib/storage'
 import { StatCard } from '../components/UI'
 import { MenuIcon } from '../components/MenuIcon'
 
@@ -98,12 +96,20 @@ function getStoredBusinessProfile(): BusinessProfile {
   }
 }
 
-function parseItemTimestamp(item: any): number {
+function str(v: unknown, fallback = ''): string {
+  return v != null && v !== '' ? String(v) : fallback
+}
+function num(v: unknown, fallback = 0): number {
+  const n = Number(v)
+  return Number.isFinite(n) ? n : fallback
+}
+
+function parseItemTimestamp(item: Record<string, unknown>): number {
   if (typeof item.timestamp === 'number' && item.timestamp > 0) return item.timestamp
   if (typeof item.paidTimestamp === 'number' && item.paidTimestamp > 0) return item.paidTimestamp
   if (typeof item.createdAt === 'number' && item.createdAt > 0) return item.createdAt
   if (item.date) {
-    const t = new Date(item.date).getTime()
+    const t = new Date(String(item.date)).getTime()
     if (!isNaN(t) && t > 0) return t
   }
   if (item.paidAt && typeof item.paidAt === 'string') {
@@ -153,6 +159,175 @@ function isWithinRange(
   }
 
   return true
+}
+
+/**
+ * Pure derivation of unified report tickets + expense records from raw
+ * storage data and upstream props. Shared by lazy mount hydration and the
+ * storage-event refresh so the logic stays in one place.
+ */
+function buildReportData(
+  invoices: Record<string, unknown>[],
+  orders: Record<string, unknown>[],
+  expenses: Record<string, unknown>[],
+  suppliers: Record<string, unknown>[],
+  propOrders: KitchenOrder[] | undefined,
+  propExpenses: Array<ExpenseItem | { label?: string; amount?: number }> | undefined,
+  date: string,
+): { tickets: UnifiedReportTicket[]; unifiedExpenses: UnifiedExpenseRecord[] } {
+  // ── Tickets ────────────────────────────────────────────────────────────────
+  const ticketMap = new Map<string, UnifiedReportTicket>()
+
+  invoices.forEach((inv) => {
+    const id = str(inv.invoiceNumber) || str(inv.id) || str(inv.orderId) || `INV-${Math.random()}`
+    const ts = parseItemTimestamp(inv)
+    ticketMap.set(id, {
+      id,
+      invoiceNumber: str(inv.invoiceNumber) || str(inv.id) || id,
+      table: str(inv.table) || str(inv.orderType) || 'Counter',
+      orderType: str(inv.orderType) || 'Dine-In',
+      customer: str(inv.customer) || str(inv.customerName) || 'Walk-in Guest',
+      items: Array.isArray(inv.items) ? (inv.items as UnifiedReportTicket['items']) : [],
+      subtotal: num(inv.subtotal),
+      taxAmount: num(inv.taxAmount, num(inv.tax)),
+      discountAmount: num(inv.discountAmount, num(inv.discount)),
+      deliveryFee: num(inv.deliveryFee),
+      total: num(inv.total, num(inv.grandTotal, num(inv.paidAmount))),
+      paidAmount: num(inv.paidAmount, num(inv.total)),
+      paymentMethod: str(inv.paymentMethod) || str(inv.tender) || str(inv.method) || 'Cash',
+      paymentStatus: str(inv.status) === 'Refunded' ? 'Refunded' : 'Paid',
+      timestamp: ts,
+      paidAtStr:
+        str(inv.paidAt) ||
+        new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      cashier: str(inv.cashier) || str(inv.server) || 'Admin',
+    })
+  })
+
+  orders.forEach((ord) => {
+    if (
+      str(ord.paymentStatus) !== 'Paid' &&
+      str(ord.status) !== 'Paid' &&
+      str(ord.status) !== 'Completed' &&
+      !ord.paidAt &&
+      !ord.paidTimestamp
+    ) {
+      return
+    }
+    const id = str(ord.id) || str(ord.orderNumber) || str(ord.invoiceNumber) || `ORD-${Math.random()}`
+    const matchKey = str(ord.invoiceNumber) || str(ord.orderNumber) || str(ord.id) || id
+    if (!ticketMap.has(matchKey) && !ticketMap.has(id)) {
+      const ts = parseItemTimestamp(ord)
+      ticketMap.set(id, {
+        id,
+        invoiceNumber: matchKey,
+        table: str(ord.table) || str(ord.orderType) || 'Counter',
+        orderType: str(ord.orderType) || 'Dine-In',
+        customer: str(ord.customer) || 'Walk-in Guest',
+        items: Array.isArray(ord.items) ? (ord.items as UnifiedReportTicket['items']) : [],
+        subtotal: num(ord.subtotal),
+        taxAmount: num(ord.taxAmount),
+        discountAmount: num(ord.discountAmount),
+        deliveryFee: num(ord.deliveryFee),
+        total: num(ord.total),
+        paidAmount: num(ord.paidAmount, num(ord.total)),
+        paymentMethod: str(ord.paymentMethod) || str(ord.tender) || 'Cash',
+        paymentStatus: 'Paid',
+        timestamp: ts,
+        paidAtStr:
+          str(ord.paidAt) ||
+          new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        cashier: str(ord.server) || 'Staff',
+      })
+    }
+  })
+
+  if (Array.isArray(propOrders) && propOrders.length > 0) {
+    propOrders.forEach((pOrd) => {
+      if (pOrd.paymentStatus === 'Paid' && !ticketMap.has(String(pOrd.id))) {
+        const ts = parseItemTimestamp(pOrd)
+        ticketMap.set(String(pOrd.id), {
+          id: String(pOrd.id),
+          invoiceNumber: String(pOrd.id),
+          table: pOrd.table || 'Counter',
+          orderType: pOrd.serviceType || 'Dine-In',
+          customer: 'Guest',
+          items: (pOrd.items || []).map((it) => ({
+            name: it.name,
+            qty: it.qty,
+            price: it.unitPrice || 0,
+            total: it.totalPrice,
+            category: it.category,
+          })),
+          subtotal: pOrd.subtotal || 0,
+          taxAmount: pOrd.taxAmount || 0,
+          discountAmount: pOrd.discountAmount || 0,
+          deliveryFee: 0,
+          total: pOrd.total || 0,
+          paidAmount: pOrd.total || 0,
+          paymentMethod: pOrd.paymentMethod || 'Cash',
+          paymentStatus: 'Paid',
+          timestamp: ts,
+          paidAtStr:
+            pOrd.paidAt != null
+              ? String(pOrd.paidAt)
+              : new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          cashier: pOrd.server || 'Staff',
+        })
+      }
+    })
+  }
+
+  // ── Expense records ────────────────────────────────────────────────────────
+  const unifiedExp: UnifiedExpenseRecord[] = []
+
+  expenses.forEach((e, idx) => {
+    const ts = parseItemTimestamp(e)
+    unifiedExp.push({
+      id: str(e.id) || `EXP-${idx}`,
+      title: str(e.label) || str(e.title) || str(e.description) || str(e.name) || 'Operating Expense',
+      category: str(e.category) || 'General Expense',
+      amount: num(e.amount),
+      paymentMethod: str(e.paymentMethod) || str(e.tender) || 'Cash',
+      timestamp: ts,
+      dateStr: str(e.date) || new Date(ts).toISOString().slice(0, 10),
+      recipient: str(e.paidTo) || str(e.supplier) || str(e.vendor) || 'Counter Staff',
+    })
+  })
+
+  suppliers.forEach((sp, idx) => {
+    const ts = parseItemTimestamp(sp)
+    unifiedExp.push({
+      id: str(sp.id) || `SUPP-${idx}`,
+      title: `Supplier PO: ${str(sp.supplierName) || str(sp.supplier) || 'Vendor'}`,
+      category: 'Supplier Invoices',
+      amount: num(sp.amount, num(sp.paidAmount)),
+      paymentMethod: str(sp.paymentMethod) || str(sp.method) || 'Cash',
+      timestamp: ts,
+      dateStr: str(sp.date) || new Date(ts).toISOString().slice(0, 10),
+      recipient: str(sp.supplierName) || 'Supplier',
+    })
+  })
+
+  if (Array.isArray(propExpenses) && propExpenses.length > 0) {
+    propExpenses.forEach((pe, idx) => {
+      const row = pe as Record<string, unknown>
+      if (!unifiedExp.some((x) => x.id === str(row.id) || `PEXP-${idx}`)) {
+        unifiedExp.push({
+          id: str(row.id) || `PEXP-${idx}`,
+          title: str(row.label) || str(row.title) || 'Expense',
+          category: str(row.category) || 'Operational',
+          amount: num(row.amount),
+          paymentMethod: str(row.paymentMethod) || 'Cash',
+          timestamp: Date.now(),
+          dateStr: date,
+          recipient: str(row.recipient) || 'Staff',
+        })
+      }
+    })
+  }
+
+  return { tickets: Array.from(ticketMap.values()), unifiedExpenses: unifiedExp }
 }
 
 // Tender classification resolver
@@ -358,195 +533,117 @@ export function ReportsPage({
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [activeTab, setActiveTab] = useState<'overview' | 'invoices' | 'expenses'>('overview')
 
-  // Live unified state
-  const [rawTickets, setRawTickets] = useState<UnifiedReportTicket[]>([])
-  const [rawExpenses, setRawExpenses] = useState<UnifiedExpenseRecord[]>([])
-  const [stockItems, setStockItems] = useState<StockItem[]>([])
-  const [openingFloat, setOpeningFloat] = useState(propOpeningFloat || 0)
+  // Live unified state (hydrated lazily on mount — no effect, no render loop)
+  const [rawTickets, setRawTickets] = useState<UnifiedReportTicket[]>(() => {
+    try {
+      const invoices =
+        readStorage<Record<string, unknown>[] | null>(
+          STORAGE_KEYS.INVOICES,
+          null,
+          STORAGE_KEYS.INVOICES_LEGACY
+        ) ?? []
+      const orders =
+        readStorage<Record<string, unknown>[] | null>(
+          STORAGE_KEYS.ORDERS,
+          null,
+          STORAGE_KEYS.ORDERS_LEGACY
+        ) ?? []
+      return buildReportData(
+        Array.isArray(invoices) ? invoices : [],
+        Array.isArray(orders) ? orders : [],
+        [],
+        [],
+        propOrders,
+        propExpenses,
+        new Date().toISOString().slice(0, 10)
+      ).tickets
+    } catch (e) {
+      console.error('Failed to hydrate report tickets:', e)
+      return []
+    }
+  })
+  const [rawExpenses, setRawExpenses] = useState<UnifiedExpenseRecord[]>(() => {
+    try {
+      const expList = readStorage<Record<string, unknown>[] | null>(STORAGE_KEYS.EXPENSES, null)
+      const suppList = readStorage<Record<string, unknown>[] | null>(STORAGE_KEYS.SUPPLIER_PAYMENTS, null)
+      return buildReportData(
+        [],
+        [],
+        Array.isArray(expList) ? expList : [],
+        Array.isArray(suppList) ? suppList : [],
+        propOrders,
+        propExpenses,
+        new Date().toISOString().slice(0, 10)
+      ).unifiedExpenses
+    } catch (e) {
+      console.error('Failed to hydrate report expenses:', e)
+      return []
+    }
+  })
+  const [stockItems, setStockItems] = useState<StockItem[]>(() => {
+    try {
+      const stockRaw = localStorage.getItem('phoenix_inventory_items') || localStorage.getItem('phoenix_inventory')
+      if (stockRaw) return JSON.parse(stockRaw)
+    } catch (e) {
+      console.error('Failed to load inventory:', e)
+    }
+    return Array.isArray(propStock) ? propStock : []
+  })
+  const [openingFloat, setOpeningFloat] = useState<number>(() => {
+    try {
+      const activeShift = localStorage.getItem('phoenix_active_session') || localStorage.getItem('phoenix_shift_open')
+      if (activeShift) {
+        const parsed = JSON.parse(activeShift)
+        const floatVal = Number(parsed.openingFloat ?? parsed.cashInDrawer ?? parsed.float)
+        if (!isNaN(floatVal) && floatVal >= 0) return floatVal
+      }
+    } catch (e) {
+      console.error('Failed to load shift settings:', e)
+    }
+    return propOpeningFloat || 0
+  })
   const [actualCashInput, setActualCashInput] = useState(propActualCash || 0)
-  const [businessProfile, setBusinessProfile] = useState<BusinessProfile>(getStoredBusinessProfile)
+  const [businessProfile, setBusinessProfile] = useState<BusinessProfile>(() => getStoredBusinessProfile())
 
   // ── Unified Hydration from localStorage ─────────────────────────
   const reloadDataFromStorage = useCallback(() => {
-    // 1. Business profile
     setBusinessProfile(getStoredBusinessProfile())
 
-    // 2. Invoices & Orders (Unified Tickets)
+    // Invoices, orders, expenses & supplier records via the shared pure builder
     try {
-      const invoicesRaw = localStorage.getItem('phoenix_invoices')
-      const ordersRaw = localStorage.getItem('phoenix_orders')
-      const invoices: any[] = invoicesRaw ? JSON.parse(invoicesRaw) : []
-      const orders: any[] = ordersRaw ? JSON.parse(ordersRaw) : []
+      const invoices =
+        readStorage<Record<string, unknown>[] | null>(
+          STORAGE_KEYS.INVOICES,
+          null,
+          STORAGE_KEYS.INVOICES_LEGACY
+        )
+      const orders =
+        readStorage<Record<string, unknown>[] | null>(
+          STORAGE_KEYS.ORDERS,
+          null,
+          STORAGE_KEYS.ORDERS_LEGACY
+        )
+      const expList = readStorage<Record<string, unknown>[] | null>(STORAGE_KEYS.EXPENSES, null)
+      const suppList = readStorage<Record<string, unknown>[] | null>(STORAGE_KEYS.SUPPLIER_PAYMENTS, null)
 
-      const ticketMap = new Map<string, UnifiedReportTicket>()
-
-      // A. Hydrate invoices (official invoice receipts)
-      invoices.forEach((inv) => {
-        const id = String(inv.invoiceNumber || inv.id || inv.orderId || `INV-${Math.random()}`)
-        const ts = parseItemTimestamp(inv)
-        ticketMap.set(id, {
-          id,
-          invoiceNumber: String(inv.invoiceNumber || inv.id || id),
-          table: inv.table || inv.orderType || 'Counter',
-          orderType: inv.orderType || 'Dine-In',
-          customer: inv.customer || inv.customerName || 'Walk-in Guest',
-          items: Array.isArray(inv.items) ? inv.items : [],
-          subtotal: Number(inv.subtotal) || 0,
-          taxAmount: Number(inv.taxAmount ?? inv.tax) || 0,
-          discountAmount: Number(inv.discountAmount ?? inv.discount) || 0,
-          deliveryFee: Number(inv.deliveryFee) || 0,
-          total: Number(inv.total ?? inv.grandTotal ?? inv.paidAmount) || 0,
-          paidAmount: Number(inv.paidAmount ?? inv.total) || 0,
-          paymentMethod: String(inv.paymentMethod || inv.tender || inv.method || 'Cash'),
-          paymentStatus: inv.status === 'Refunded' ? 'Refunded' : 'Paid',
-          timestamp: ts,
-          paidAtStr:
-            inv.paidAt ||
-            new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          cashier: inv.cashier || inv.server || 'Admin',
-        })
-      })
-
-      // B. Hydrate paid kitchen/POS orders not already captured
-      orders.forEach((ord) => {
-        if (
-          ord.paymentStatus !== 'Paid' &&
-          ord.status !== 'Paid' &&
-          ord.status !== 'Completed' &&
-          !ord.paidAt &&
-          !ord.paidTimestamp
-        ) {
-          return
-        }
-
-        const id = String(ord.id || ord.orderNumber || ord.invoiceNumber || `ORD-${Math.random()}`)
-        const matchKey = String(ord.invoiceNumber || ord.orderNumber || ord.id || id)
-
-        if (!ticketMap.has(matchKey) && !ticketMap.has(id)) {
-          const ts = parseItemTimestamp(ord)
-          ticketMap.set(id, {
-            id,
-            invoiceNumber: matchKey,
-            table: ord.table || ord.orderType || 'Counter',
-            orderType: ord.orderType || 'Dine-In',
-            customer: ord.customer || 'Walk-in Guest',
-            items: Array.isArray(ord.items) ? ord.items : [],
-            subtotal: Number(ord.subtotal) || 0,
-            taxAmount: Number(ord.taxAmount) || 0,
-            discountAmount: Number(ord.discountAmount) || 0,
-            deliveryFee: Number(ord.deliveryFee) || 0,
-            total: Number(ord.total) || 0,
-            paidAmount: Number(ord.paidAmount || ord.total) || 0,
-            paymentMethod: String(ord.paymentMethod || ord.tender || 'Cash'),
-            paymentStatus: 'Paid',
-            timestamp: ts,
-            paidAtStr:
-              ord.paidAt ||
-              new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            cashier: ord.server || 'Staff',
-          })
-        }
-      })
-
-      // Merge with prop orders if passed
-      if (Array.isArray(propOrders) && propOrders.length > 0) {
-        propOrders.forEach((pOrd) => {
-          if (pOrd.paymentStatus === 'Paid' && !ticketMap.has(String(pOrd.id))) {
-            const ts = parseItemTimestamp(pOrd)
-            ticketMap.set(String(pOrd.id), {
-              id: String(pOrd.id),
-              invoiceNumber: String(pOrd.id),
-              table: pOrd.table || 'Counter',
-              orderType: pOrd.orderType || 'Dine-In',
-              customer: 'Guest',
-              items: pOrd.items || [],
-              subtotal: pOrd.subtotal || 0,
-              taxAmount: pOrd.taxAmount || 0,
-              discountAmount: pOrd.discountAmount || 0,
-              deliveryFee: 0,
-              total: pOrd.total || 0,
-              paidAmount: pOrd.total || 0,
-              paymentMethod: pOrd.paymentMethod || 'Cash',
-              paymentStatus: 'Paid',
-              timestamp: ts,
-              paidAtStr:
-                pOrd.paidAt ||
-                new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              cashier: pOrd.server || 'Staff',
-            })
-          }
-        })
-      }
-
-      setRawTickets(Array.from(ticketMap.values()))
+      const { tickets, unifiedExpenses } = buildReportData(
+        Array.isArray(invoices) ? invoices : [],
+        Array.isArray(orders) ? orders : [],
+        Array.isArray(expList) ? expList : [],
+        Array.isArray(suppList) ? suppList : [],
+        propOrders,
+        propExpenses,
+        date
+      )
+      setRawTickets(tickets)
+      setRawExpenses(unifiedExpenses)
     } catch (e) {
-      console.error('Failed to parse invoices & orders:', e)
+      console.error('Failed to reload report data:', e)
     }
 
-    // 3. Expenses & Supplier Outflows
+    // Inventory stock (canonical key first, legacy key for old installs)
     try {
-      const expRaw = localStorage.getItem('phoenix_expenses')
-      const suppPayRaw = localStorage.getItem('phoenix_supplier_payments')
-      const expList: any[] = expRaw ? JSON.parse(expRaw) : []
-      const suppList: any[] = suppPayRaw ? JSON.parse(suppPayRaw) : []
-
-      const unifiedExp: UnifiedExpenseRecord[] = []
-
-      expList.forEach((e, idx) => {
-        const ts = parseItemTimestamp(e)
-        unifiedExp.push({
-          id: String(e.id || `EXP-${idx}`),
-          title: e.label || e.title || e.description || e.name || 'Operating Expense',
-          category: e.category || 'General Expense',
-          amount: Number(e.amount) || 0,
-          paymentMethod: e.paymentMethod || e.tender || 'Cash',
-          timestamp: ts,
-          dateStr: e.date || new Date(ts).toISOString().slice(0, 10),
-          recipient: e.paidTo || e.supplier || e.vendor || 'Counter Staff',
-        })
-      })
-
-      suppList.forEach((sp, idx) => {
-        const ts = parseItemTimestamp(sp)
-        unifiedExp.push({
-          id: String(sp.id || `SUPP-${idx}`),
-          title: `Supplier PO: ${sp.supplierName || sp.supplier || 'Vendor'}`,
-          category: 'Supplier Invoices',
-          amount: Number(sp.amount || sp.paidAmount) || 0,
-          paymentMethod: sp.paymentMethod || sp.method || 'Cash',
-          timestamp: ts,
-          dateStr: sp.date || new Date(ts).toISOString().slice(0, 10),
-          recipient: sp.supplierName || 'Supplier',
-        })
-      })
-
-      if (Array.isArray(propExpenses) && propExpenses.length > 0) {
-        propExpenses.forEach((pe: any, idx) => {
-          if (!unifiedExp.some((x) => x.id === String(pe.id || `PEXP-${idx}`))) {
-            unifiedExp.push({
-              id: String(pe.id || `PEXP-${idx}`),
-              title: pe.label || pe.title || 'Expense',
-              category: pe.category || 'Operational',
-              amount: Number(pe.amount) || 0,
-              paymentMethod: pe.paymentMethod || 'Cash',
-              timestamp: Date.now(),
-              dateStr: date,
-              recipient: pe.recipient || 'Staff',
-            })
-          }
-        })
-      }
-
-      setRawExpenses(unifiedExp)
-    } catch (e) {
-      console.error('Failed to parse expenses:', e)
-    }
-
-    // 4. Inventory Stock
-    try {
-      const stockRaw =
-        localStorage.getItem('phoenix_inventory_items') ||
-        localStorage.getItem('phoenix_inventory')
+      const stockRaw = localStorage.getItem('phoenix_inventory_items') || localStorage.getItem('phoenix_inventory')
       if (stockRaw) {
         setStockItems(JSON.parse(stockRaw))
       } else if (Array.isArray(propStock) && propStock.length > 0) {
@@ -556,7 +653,7 @@ export function ReportsPage({
       console.error('Failed to load inventory:', e)
     }
 
-    // 5. Shift & Opening Float
+    // Shift & opening float
     try {
       const activeShift =
         localStorage.getItem('phoenix_active_session') ||
@@ -575,9 +672,10 @@ export function ReportsPage({
     }
   }, [propOrders, propExpenses, propStock, propOpeningFloat, date])
 
-  // Hydrate on mount & keep in sync with local storage events
+  // Live sync with storage events (setState happens in event handlers, not the
+  // effect body, so this is render-safe). Mount data is hydrated lazily above.
+  // Keep in sync with local storage events
   useEffect(() => {
-    reloadDataFromStorage()
     window.addEventListener('storage', reloadDataFromStorage)
     window.addEventListener('phoenix:database-updated', reloadDataFromStorage)
     return () => {
@@ -722,17 +820,17 @@ export function ReportsPage({
 
   // ── Inventory Valuation ──────────────────────────────────────────
   const stockValue = useMemo(() => {
-    return stockItems.reduce((s, i: any) => {
-      const qty = Number(i.stock ?? i.quantity ?? i.currentStock ?? 0)
-      const cost = Number(i.cost ?? i.unitCost ?? i.unitPrice ?? 0)
+    return stockItems.reduce((s, i) => {
+      const qty = Number(i.stock ?? 0)
+      const cost = Number(i.cost ?? 0)
       return s + qty * cost
     }, 0)
   }, [stockItems])
 
   const stockAlerts = useMemo(() => {
-    return stockItems.filter((i: any) => {
-      const qty = Number(i.stock ?? i.quantity ?? 0)
-      const par = Number(i.par ?? i.minStock ?? 0)
+    return stockItems.filter((i) => {
+      const qty = Number(i.stock ?? 0)
+      const par = Number(i.par ?? 0)
       return par > 0 && qty < par
     }).length
   }, [stockItems])

@@ -277,7 +277,7 @@ export function formatDateTime(dateInput?: string | Date): string {
   });
 }
 
-function escapeHtml(str: string = ''): string {
+export function escapeHtml(str: string = ''): string {
   return str
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -1000,10 +1000,10 @@ export function generateA4InvoiceHtml(data: A4InvoiceData): string {
     <body>
       <div class="a4-header">
         <div>
-          <div class="brand-name">${escapeHtml(data.business.name || 'Cheese Bar Peshawar')}</div>
-          <div class="brand-tagline">${escapeHtml(data.business.tagline || 'Fast Food & Pizza Bar')}</div>
-          <div class="brand-meta">${escapeHtml(data.business.address || 'Arbab Complex, Warsak Road Peshawar')}</div>
-          <div class="brand-meta">Phone: ${escapeHtml(data.business.phone || '091-3092236')} &bull; Email: ${escapeHtml(data.business.email || 'info@cheesebar.pk')}</div>
+          <div class="brand-name">${escapeHtml(data.business.name || 'Phoenix Restro POS')}</div>
+          <div class="brand-tagline">${escapeHtml(data.business.tagline || 'Restaurant POS')}</div>
+          <div class="brand-meta">${escapeHtml(data.business.address || '')}</div>
+          <div class="brand-meta">Phone: ${escapeHtml(data.business.phone || '')} &bull; Email: ${escapeHtml(data.business.email || '')}</div>
           ${data.business.taxNumber ? `<div class="brand-meta"><strong>NTN / Tax ID:</strong> ${escapeHtml(data.business.taxNumber)}</div>` : ''}
         </div>
         <div>
@@ -1145,10 +1145,10 @@ export function generateA4PurchaseVoucherHtml(data: A4PurchaseVoucherData): stri
     <body>
       <div class="a4-header">
         <div>
-          <div class="brand-name">${escapeHtml(data.business.name || 'Cheese Bar Peshawar')}</div>
-          <div class="brand-tagline">${escapeHtml(data.business.tagline || 'Fast Food & Pizza Bar')}</div>
-          <div class="brand-meta">${escapeHtml(data.business.address || 'Arbab Complex, Warsak Road Peshawar')}</div>
-          <div class="brand-meta">Tel: ${escapeHtml(data.business.phone || '091-3092236 / +92 370 9140408')} &bull; Email: ${escapeHtml(data.business.email || 'accounts@cheesebar.pk')}</div>
+          <div class="brand-name">${escapeHtml(data.business.name || 'Phoenix Restro POS')}</div>
+          <div class="brand-tagline">${escapeHtml(data.business.tagline || 'Restaurant POS')}</div>
+          <div class="brand-meta">${escapeHtml(data.business.address || '')}</div>
+          <div class="brand-meta">Tel: ${escapeHtml(data.business.phone || '')} &bull; Email: ${escapeHtml(data.business.email || '')}</div>
           ${data.business.taxNumber ? `<div class="brand-meta"><strong>NTN / STRN:</strong> ${escapeHtml(data.business.taxNumber)}</div>` : ''}
         </div>
         <div>
@@ -1293,8 +1293,8 @@ export function generateA4SalesReportHtml(data: A4SalesReportData): string {
     <body>
       <div class="a4-header">
         <div>
-          <div class="brand-name">${escapeHtml(data.business.name || 'Cheese Bar Peshawar')}</div>
-          <div class="brand-meta">${escapeHtml(data.business.address || 'Arbab Complex, Warsak Road Peshawar')}</div>
+          <div class="brand-name">${escapeHtml(data.business.name || 'Phoenix Restro POS')}</div>
+          <div class="brand-meta">${escapeHtml(data.business.address || '')}</div>
           <div class="brand-meta">Period: <strong>${escapeHtml(data.dateRange)}</strong></div>
         </div>
         <div>
@@ -1430,8 +1430,8 @@ export function generateA4InventoryReportHtml(data: A4InventoryReportData): stri
     <body>
       <div class="a4-header">
         <div>
-          <div class="brand-name">${escapeHtml(data.business.name || 'Cheese Bar Peshawar')}</div>
-          <div class="brand-meta">${escapeHtml(data.business.address || 'Arbab Complex, Warsak Road Peshawar')}</div>
+          <div class="brand-name">${escapeHtml(data.business.name || 'Phoenix Restro POS')}</div>
+          <div class="brand-meta">${escapeHtml(data.business.address || '')}</div>
           <div class="brand-meta">Department: Kitchen &amp; Raw Materials Stock</div>
         </div>
         <div>
@@ -1512,8 +1512,8 @@ export function generateA4ZReportHtml(data: A4ZReportData): string {
     <body>
       <div class="a4-header">
         <div>
-          <div class="brand-name">${escapeHtml(data.business.name || 'Cheese Bar Peshawar')}</div>
-          <div class="brand-meta">${escapeHtml(data.business.address || 'Arbab Complex, Warsak Road Peshawar')}</div>
+          <div class="brand-name">${escapeHtml(data.business.name || 'Phoenix Restro POS')}</div>
+          <div class="brand-meta">${escapeHtml(data.business.address || '')}</div>
           <div class="brand-meta">Cashier: <strong>${escapeHtml(data.cashierName)}</strong> ${data.terminalId ? `(Terminal: ${data.terminalId})` : ''}</div>
         </div>
         <div>

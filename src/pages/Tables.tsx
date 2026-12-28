@@ -137,6 +137,12 @@ export function TablesPage({ notify, onOpenPOS, staffName, orders }: TablesPageP
   const [selectedTable, setSelectedTable] = useState<RestaurantTable | null>(null)
   const [showAddModal, setShowAddModal] = useState(false)
   const [showReservationModal, setShowReservationModal] = useState(false)
+  // Live clock for occupied-table elapsed display (pure, ticking)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [])
 
   // Persist floor & reservation updates
   useEffect(() => {
@@ -156,12 +162,12 @@ export function TablesPage({ notify, onOpenPOS, staffName, orders }: TablesPageP
       )
 
       if (activeOrder && table.status !== 'Cleaning') {
-        const orderTime = new Date(activeOrder.timestamp).getTime()
-        const elapsedMins = Math.max(1, Math.floor((Date.now() - orderTime) / 60000))
+        const orderTime = new Date(activeOrder.timestamp ?? activeOrder.createdAt).getTime()
+        const elapsedMins = Math.max(1, Math.floor((now - orderTime) / 60000))
         return {
           ...table,
           status: 'Occupied' as TableStatus,
-          guests: table.guests || activeOrder.items.reduce((s, i) => s + i.quantity, 1),
+          guests: table.guests || activeOrder.items.reduce((s, i) => s + (i.qty || 1), 1),
           server: activeOrder.server || table.server || staffName,
           orderTotal: activeOrder.total,
           orderId: activeOrder.id,
@@ -170,7 +176,7 @@ export function TablesPage({ notify, onOpenPOS, staffName, orders }: TablesPageP
       }
       return table
     })
-  }, [tables, orders, staffName])
+  }, [tables, orders, staffName, now])
 
   // Filtered tables for view
   const visibleTables = useMemo(() => {
