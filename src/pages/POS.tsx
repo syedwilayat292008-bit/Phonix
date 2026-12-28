@@ -166,6 +166,9 @@ export function POSTerminal({
   const [search, setSearch] = useState('')
   const [orderMenu, setOrderMenu] = useState(false)
   const [showRecent, setShowRecent] = useState(false)
+  // Mobile view toggle: show the catalog by default; switch to the cart
+  // when the cashier wants to review/checkout. Desktop shows both side-by-side.
+  const [mobileView, setMobileView] = useState<'catalog' | 'cart'>('catalog')
   const [showBills, setShowBills] = useState(false)
   const [isPrinting, setIsPrinting] = useState(false)
 
@@ -549,10 +552,45 @@ export function POSTerminal({
 
   return (
     <div className="flex h-[calc(100dvh-150px)] w-full flex-col overflow-hidden bg-[#f4f7f5] p-3 text-[#142824] md:h-[calc(100vh-56px)] md:flex-row">
+      {/* Mobile view toggle (catalog / cart). Hidden on desktop where both show. */}
+      <div className="mb-3 flex shrink-0 gap-1.5 rounded-2xl border border-[#dce5e0] bg-white p-1.5 shadow-sm md:hidden">
+        <button
+          type="button"
+          onClick={() => setMobileView('catalog')}
+          className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-black transition ${
+            mobileView === 'catalog'
+              ? 'bg-[#173b35] text-white shadow-sm'
+              : 'text-[#61766f] hover:bg-[#edf2ef]'
+          }`}
+        >
+          <Tag size={14} /> Catalog
+          {shownProducts.length > 0 && (
+            <span className="grid h-4 min-w-4 place-items-center rounded-full bg-[#ec6428] px-1 text-[9px] text-white">
+              {shownProducts.length}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileView('cart')}
+          className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-black transition ${
+            mobileView === 'cart'
+              ? 'bg-[#f36b2b] text-white shadow-sm'
+              : 'text-[#61766f] hover:bg-[#edf2ef]'
+          }`}
+        >
+          <ShoppingBag size={14} /> Cart
+          {cart.length > 0 && (
+            <span className="grid h-4 min-w-4 place-items-center rounded-full bg-[#173b35] px-1 text-[9px] text-white">
+              {cart.length}
+            </span>
+          )}
+        </button>
+      </div>
       {/* ══════════════════════════════════════════════════════════════════════
           LEFT PANEL: Order Cart & Pinned Checkout (Fixed 380px on desktop)
           ══════════════════════════════════════════════════════════════════════ */}
-      <section className="flex h-[40vh] w-full shrink-0 flex-col overflow-hidden rounded-2xl border border-[#dce5e0] bg-white shadow-sm md:h-auto md:w-[360px] lg:w-[380px] xl:w-[400px]">
+      <section className={`flex w-full flex-col overflow-hidden rounded-2xl border border-[#dce5e0] bg-white shadow-sm ${mobileView === 'cart' ? 'flex' : 'hidden'} h-[58vh] shrink-0 md:h-auto md:flex md:w-[360px] lg:w-[380px] xl:w-[400px]`}>
         {/* Top Header & Paper Toggle */}
         <div className="flex items-center justify-between border-b border-[#edf1ef] px-4 py-3">
           <div className="flex items-center gap-2">
@@ -915,7 +953,7 @@ export function POSTerminal({
       {/* ══════════════════════════════════════════════════════════════════════
           RIGHT PANEL: Menu Catalog Grid & Header (Takes remaining width)
           ══════════════════════════════════════════════════════════════════════ */}
-      <section className="mt-3 flex flex-1 flex-col overflow-hidden md:mt-0 md:ml-3">
+      <section className={`mt-3 flex flex-1 flex-col overflow-hidden md:mt-0 md:ml-3 ${mobileView === 'catalog' ? 'flex' : 'hidden'} md:flex`}>
         {/* Top Control Bar */}
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#dce5e0] bg-white px-4 py-2.5 shadow-sm">
           <div className="flex items-center gap-2">
