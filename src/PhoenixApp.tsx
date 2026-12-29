@@ -310,11 +310,14 @@ export default function PhoenixApp() {
   }, [cart.length, subtotal, tax, discount])
 
   const notifications = useMemo(
-    () => buildNotifications(stock, orders, settings).map(n => ({
-      ...n,
-      read: readNotificationIds.has(n.id),
-    })),
-    [stock, orders, settings, readNotificationIds]
+    () =>
+      buildNotifications(stock, orders, settings)
+        .filter(n => !(isSimpleMode && n.type === 'stock'))
+        .map(n => ({
+          ...n,
+          read: readNotificationIds.has(n.id),
+        })),
+    [stock, orders, settings, readNotificationIds, isSimpleMode]
   )
 
   const unreadCount = notifications.filter(n => !n.read).length
@@ -503,7 +506,7 @@ export default function PhoenixApp() {
 
   const transferToKitchen = useCallback(() => {
     if (!cart.length) return notify('Add at least one item to the order')
-    if (!shiftOpen)   return notify('Open the register shift before placing an order')
+    if (!shiftOpen && !isSimpleMode) return notify('Open the register shift before placing an order')
 
     const maxId = orders.reduce((max, o) => {
       const num = Number(o.id.replace(/\D/g, ''))
@@ -577,7 +580,7 @@ export default function PhoenixApp() {
     setOrders(cur => [newOrder, ...cur])
     clearCart()
     notify(`${newOrder.id} dispatched to kitchen (${orderSource})`)
-  }, [cart, shiftOpen, orders, subtotal, tax, discount, grandTotal, posTable, activeStaff.name, clearCart, notify])
+  }, [cart, shiftOpen, orders, subtotal, tax, discount, grandTotal, posTable, activeStaff.name, clearCart, notify, isSimpleMode])
 
   // Shift Management
   const handleShiftToggle = useCallback((open: boolean, float = 0, closingCash?: number, notes?: string) => {

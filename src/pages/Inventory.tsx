@@ -760,7 +760,7 @@ export function InventoryPage({
                           <span className="text-xs font-black text-[#173b35]">
                             {currency} {prod.basePrice?.toLocaleString()}
                           </span>
-                          {foodCost > 0 && (
+                          {foodCost > 0 && !menuOnly && (
                             <p className="text-[10px] font-bold text-[#329062]">
                               Margin: {margin.toFixed(0)}%
                             </p>
@@ -786,7 +786,7 @@ export function InventoryPage({
                       <div className="mt-3 border-t border-[#edf2f0] pt-3">
                         <div className="flex items-center justify-between text-[10px] font-black uppercase text-[#61766f]">
                           <span>Recipe Deduction ({recipeCount})</span>
-                          {foodCost > 0 && (
+                          {foodCost > 0 && !menuOnly && (
                             <span className="text-[#f36b2b]">
                               Cost: {currency} {foodCost.toFixed(2)}
                             </span>
@@ -889,7 +889,7 @@ export function InventoryPage({
                           <span className="text-sm font-black text-[#f36b2b]">
                             {currency} {deal.basePrice?.toLocaleString()}
                           </span>
-                          {foodCost > 0 && (
+                          {foodCost > 0 && !menuOnly && (
                             <p className="text-[10px] font-bold text-[#329062]">
                               Margin: {margin.toFixed(0)}%
                             </p>
@@ -973,16 +973,16 @@ export function InventoryPage({
                     <th className="px-5 py-3.5">Extra / Add-on Item</th>
                     <th className="px-4 py-3.5">Category</th>
                     <th className="px-4 py-3.5">Selling Price</th>
-                    <th className="px-4 py-3.5">Mapped Stock Deduction</th>
-                    <th className="px-4 py-3.5">Est. Cost</th>
-                    <th className="px-4 py-3.5">Margin</th>
+                    {!menuOnly && <th className="px-4 py-3.5">Mapped Stock Deduction</th>}
+                    {!menuOnly && <th className="px-4 py-3.5">Est. Cost</th>}
+                    {!menuOnly && <th className="px-4 py-3.5">Margin</th>}
                     <th className="px-5 py-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#edf2f0]">
                   {filteredExtras.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-16 text-center text-[#7e918b]">
+                      <td colSpan={menuOnly ? 4 : 7} className="py-16 text-center text-[#7e918b]">
                         <Sparkles size={32} className="mx-auto mb-2 text-[#cbdad4]" />
                         <p className="text-sm font-bold text-[#172624]">No extra items or sauces configured</p>
                         <p className="mt-1 text-xs text-[#718780]">
@@ -1010,21 +1010,27 @@ export function InventoryPage({
                           <td className="px-4 py-3.5 font-black text-[#173b35]">
                             {currency} {extra.basePrice?.toLocaleString()}
                           </td>
-                          <td className="px-4 py-3.5">
-                            {matchedIng ? (
-                              <span className="font-bold text-[#3d5952]">
-                                {firstIng?.quantity} {firstIng?.unit} of {matchedIng.name}
-                              </span>
-                            ) : (
-                              <span className="italic text-[#8ea29c]">No stock linked</span>
-                            )}
-                          </td>
-                          <td className="px-4 py-3.5 font-bold text-[#172624]">
-                            {currency} {foodCost.toFixed(2)}
-                          </td>
-                          <td className="px-4 py-3.5 font-black text-[#329062]">
-                            {margin.toFixed(0)}%
-                          </td>
+                          {!menuOnly && (
+                            <td className="px-4 py-3.5">
+                              {matchedIng ? (
+                                <span className="font-bold text-[#3d5952]">
+                                  {firstIng?.quantity} {firstIng?.unit} of {matchedIng.name}
+                                </span>
+                              ) : (
+                                <span className="italic text-[#8ea29c]">No stock linked</span>
+                              )}
+                            </td>
+                          )}
+                          {!menuOnly && (
+                            <td className="px-4 py-3.5 font-bold text-[#172624]">
+                              {currency} {foodCost.toFixed(2)}
+                            </td>
+                          )}
+                          {!menuOnly && (
+                            <td className="px-4 py-3.5 font-black text-[#329062]">
+                              {margin.toFixed(0)}%
+                            </td>
+                          )}
                           <td className="px-5 py-3.5 text-right">
                             <div className="flex items-center justify-end gap-2">
                               <button
