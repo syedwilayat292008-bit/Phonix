@@ -24,3 +24,8 @@ dist-ssr
 *.sw?
 .vite-source-tags.js
 .vercel
+
+# Phoenix backend runtime artifacts
+phoenix_db/
+__pycache__/
+*.pyc

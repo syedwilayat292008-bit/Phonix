@@ -748,6 +748,7 @@ export default function PhoenixApp() {
             onUpdateCartItem={(id, updater) =>
               setCart((cur) => cur.map((item) => (item.id === id ? updater(item) : item)))
             }
+            onSetCart={setCart}
             onTax={setTax}
             onDiscount={setDiscount}
             onTransfer={transferToKitchen}

@@ -1677,20 +1677,104 @@ export async function executePrint(
 /*                          PUBLIC EXPORTED PRINT TRIGGERS                    */
 /* -------------------------------------------------------------------------- */
 
+import { phoenixSync } from '../lib/sync'
+
 /**
- * Print 80mm or 58mm Thermal Customer Receipt
+ * Resolve the configured thermal printer IP (Counter or Kitchen) from localStorage.
+ * Falls back to the Phoenix sync server IP or 127.0.0.1.
  */
-export async function printThermalReceipt(data: ThermalReceiptData): Promise<boolean> {
-  const html = generateThermalReceiptHtml(data);
-  return executePrint(html, `Receipt_${data.invoiceNumber || 'Order'}`);
+export function getPrinterIp(role: 'counter' | 'kitchen' = 'counter'): string {
+  try {
+    const roleKey = `phoenix_printer_${role}_ip`
+    const roleIp = localStorage.getItem(roleKey)
+    if (roleIp && roleIp.trim()) return roleIp.trim()
+  } catch {
+    /* ignore */
+  }
+  try {
+    const serverIp = localStorage.getItem('phoenix_server_ip')
+    if (serverIp && serverIp.trim()) {
+      const clean = serverIp.trim().replace(/^https?:\/\//, '').replace(/\/$/, '')
+      return clean.split(':')[0]
+    }
+  } catch {
+    /* ignore */
+  }
+  return '127.0.0.1'
 }
 
 /**
- * Print 80mm or 58mm Kitchen Order Ticket (KOT)
+ * Convert a thermal HTML string to plain text for raw ESC/POS output.
+ */
+function htmlToPlainText(html: string): string {
+  try {
+    const div = document.createElement('div')
+    div.innerHTML = html
+    // Convert <br> and block elements to newlines
+    div.querySelectorAll('br').forEach((br) => br.replaceWith('\n'))
+    const text = div.textContent || div.innerText || ''
+    // Collapse excessive blank lines
+    return text.replace(/\n{3,}/g, '\n\n').trim()
+  } catch {
+    return html.replace(/<[^>]*>/g, '')
+  }
+}
+
+/**
+ * Dual-mode thermal printer:
+ *  1. Attempt direct network ESC/POS print to the printer IP (Port 9100)
+ *     via the Phoenix sync backend (/api/print/raw).
+ *  2. If that fails (offline / no printer), fall back to a hidden iframe
+ *     with auto-spooled CSS @page styling for 80mm / 58mm paper widths.
+ */
+export async function dualPrintThermal(
+  htmlContent: string,
+  paperSize: ThermalPaperSize = '80mm',
+  role: 'counter' | 'kitchen' = 'counter'
+): Promise<{ printed: boolean; mode: 'escpos' | 'iframe' }> {
+  // ── Attempt 1: Direct ESC/POS via the sync backend ────────────────────────
+  try {
+    const printerIp = getPrinterIp(role)
+    const rawText = htmlToPlainText(htmlContent)
+    const escposContent =
+      `\x1B\x48\x01` + // initialize
+      rawText +
+      `\x1D\x56\x00` // cut paper
+    const ok = await phoenixSync.printRawThermal(escposContent, printerIp, false, true)
+    if (ok) {
+      return { printed: true, mode: 'escpos' }
+    }
+  } catch (err) {
+    console.warn('[Print] Direct ESC/POS attempt failed, falling back to iframe:', err)
+  }
+
+  // ── Attempt 2: Hidden iframe with @page CSS fallback ──────────────────────
+  const widthPx = paperSize === '80mm' ? 280 : 180
+  const pageStyle = `
+    @page { size: ${paperSize}; margin: 6mm; }
+    body { width: ${widthPx}px; font-family: 'Courier New', monospace; font-size: 12px; color: #000; margin: 0; }
+  `
+  const wrappedHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${pageStyle}</style></head><body>${htmlContent}</body></html>`
+  const ok = await executePrint(wrappedHtml, `Thermal_${paperSize}_${role}`)
+  return { printed: ok, mode: 'iframe' }
+}
+
+/**
+ * Print 80mm or 58mm Thermal Customer Receipt (dual-mode)
+ */
+export async function printThermalReceipt(data: ThermalReceiptData): Promise<boolean> {
+  const html = generateThermalReceiptHtml(data);
+  const { printed } = await dualPrintThermal(html, data.paperSize || '80mm', 'counter');
+  return printed;
+}
+
+/**
+ * Print 80mm or 58mm Kitchen Order Ticket (KOT) (dual-mode)
  */
 export async function printThermalKOT(data: ThermalKOTData): Promise<boolean> {
   const html = generateThermalKOTHtml(data);
-  return executePrint(html, `KOT_${data.orderNumber || 'Ticket'}`);
+  const { printed } = await dualPrintThermal(html, data.paperSize || '80mm', 'kitchen');
+  return printed;
 }
 
 /**

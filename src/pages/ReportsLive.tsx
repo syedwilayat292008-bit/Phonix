@@ -23,6 +23,7 @@ import type { ExpenseItem, KitchenOrder, Product, StockItem } from '../lib/data'
 import { money } from '../lib/data'
 import { STORAGE_KEYS, readStorage } from '../lib/storage'
 import { usePhoenixSync } from '../lib/sync'
+import { dualPrintThermal } from '../utils/print'
 import { StatCard } from '../components/UI'
 import { MenuIcon } from '../components/MenuIcon'
 
@@ -415,96 +416,65 @@ function printThermalZReport({
   expectedCash: number
   overShort: number
 }) {
-  const printWindow = window.open('', '_blank', 'width=380,height=700')
-  if (!printWindow) return
-
   const now = new Date()
 
-  printWindow.document.write(`
-    <!DOCTYPE html>
-    <html>
-      <head>
-        <title>Z-REPORT - ${dateStr}</title>
-        <style>
-          @page { margin: 0; }
-          body {
-            font-family: 'Courier New', Courier, monospace;
-            padding: 10px;
-            width: 72mm;
-            color: #000;
-            background: #fff;
-            margin: 0 auto;
-            font-size: 12px;
-          }
-          .center { text-align: center; }
-          .right { text-align: right; }
-          .bold { font-weight: 900; }
-          .divider { border-bottom: 1px dashed #000; margin: 8px 0; }
-          .double-divider { border-bottom: 2px solid #000; margin: 8px 0; }
-          .flex { display: flex; justify-content: space-between; margin-bottom: 4px; }
-          .title { font-size: 15px; font-weight: 900; }
-        </style>
-      </head>
-      <body>
-        <div class="center">
-          <div class="title">*** END OF DAY Z-REPORT ***</div>
-          <div class="bold" style="margin-top: 4px; font-size: 13px;">${business.name.toUpperCase()}</div>
-          ${business.address ? `<div style="font-size: 10px;">${business.address}</div>` : ''}
-          ${business.phone ? `<div style="font-size: 10px;">Tel: ${business.phone}</div>` : ''}
-          <div style="margin-top: 4px;">Period: ${period} (${dateStr})</div>
-          <div>Printed: ${now.toLocaleDateString()} ${now.toLocaleTimeString()}</div>
-        </div>
+  const bodyHtml = `
+    <div class="center">
+      <div class="title">*** END OF DAY Z-REPORT ***</div>
+      <div class="bold" style="margin-top: 4px; font-size: 13px;">${business.name.toUpperCase()}</div>
+      ${business.address ? `<div style="font-size: 10px;">${business.address}</div>` : ''}
+      ${business.phone ? `<div style="font-size: 10px;">Tel: ${business.phone}</div>` : ''}
+      <div style="margin-top: 4px;">Period: ${period} (${dateStr})</div>
+      <div>Printed: ${now.toLocaleDateString()} ${now.toLocaleTimeString()}</div>
+    </div>
 
-        <div class="double-divider"></div>
+    <div class="double-divider"></div>
 
-        <div class="bold" style="margin-bottom: 6px;">FINANCIAL SUMMARY</div>
-        <div class="flex"><span>Settled Invoices:</span><span class="bold">${tickets.length}</span></div>
-        <div class="flex"><span>Gross Revenue:</span><span class="bold">${money(grossSales)}</span></div>
-        <div class="flex"><span>Tax Collected:</span><span>${money(taxCollected)}</span></div>
-        <div class="flex"><span>Discounts Given:</span><span>-${money(discountTotal)}</span></div>
-        <div class="divider"></div>
-        <div class="flex bold" style="font-size: 13px;"><span>NET SALES:</span><span>${money(netSales)}</span></div>
+    <div class="bold" style="margin-bottom: 6px;">FINANCIAL SUMMARY</div>
+    <div class="flex"><span>Settled Invoices:</span><span class="bold">${tickets.length}</span></div>
+    <div class="flex"><span>Gross Revenue:</span><span class="bold">${money(grossSales)}</span></div>
+    <div class="flex"><span>Tax Collected:</span><span>${money(taxCollected)}</span></div>
+    <div class="flex"><span>Discounts Given:</span><span>-${money(discountTotal)}</span></div>
+    <div class="divider"></div>
+    <div class="flex bold" style="font-size: 13px;"><span>NET SALES:</span><span>${money(netSales)}</span></div>
 
-        <div class="double-divider"></div>
+    <div class="double-divider"></div>
 
-        <div class="bold" style="margin-bottom: 6px;">PAYMENT BREAKDOWN</div>
-        <div class="flex"><span>Cash Sales:</span><span>${money(cashSales)}</span></div>
-        <div class="flex"><span>Credit/Debit Card:</span><span>${money(cardSales)}</span></div>
-        <div class="flex"><span>Online / QR Pay:</span><span>${money(onlineSales)}</span></div>
-        ${otherSales > 0 ? `<div class="flex"><span>Split / Other:</span><span>${money(otherSales)}</span></div>` : ''}
+    <div class="bold" style="margin-bottom: 6px;">PAYMENT BREAKDOWN</div>
+    <div class="flex"><span>Cash Sales:</span><span>${money(cashSales)}</span></div>
+    <div class="flex"><span>Credit/Debit Card:</span><span>${money(cardSales)}</span></div>
+    <div class="flex"><span>Online / QR Pay:</span><span>${money(onlineSales)}</span></div>
+    ${otherSales > 0 ? `<div class="flex"><span>Split / Other:</span><span>${money(otherSales)}</span></div>` : ''}
 
-        <div class="double-divider"></div>
+    <div class="double-divider"></div>
 
-        <div class="bold" style="margin-bottom: 6px;">CASH DRAWER RECONCILIATION</div>
-        <div class="flex"><span>(+) Opening Float:</span><span>${money(openingFloat)}</span></div>
-        <div class="flex"><span>(+) Cash Inflow:</span><span>${money(cashSales)}</span></div>
-        <div class="flex"><span>(-) Paid Expenses:</span><span>-${money(totalExpenses)}</span></div>
-        <div class="divider"></div>
-        <div class="flex bold"><span>EXPECTED IN DRAWER:</span><span>${money(expectedCash)}</span></div>
-        <div class="flex"><span>ACTUAL COUNTED:</span><span>${money(actualCash)}</span></div>
-        <div class="flex bold" style="font-size: 12px;">
-          <span>OVER / SHORT:</span>
-          <span>${overShort >= 0 ? '+' : ''}${money(overShort)} (${overShort === 0 ? 'BALANCED' : overShort > 0 ? 'OVER' : 'SHORT'})</span>
-        </div>
+    <div class="bold" style="margin-bottom: 6px;">CASH DRAWER RECONCILIATION</div>
+    <div class="flex"><span>(+) Opening Float:</span><span>${money(openingFloat)}</span></div>
+    <div class="flex"><span>(+) Cash Inflow:</span><span>${money(cashSales)}</span></div>
+    <div class="flex"><span>(-) Paid Expenses:</span><span>-${money(totalExpenses)}</span></div>
+    <div class="divider"></div>
+    <div class="flex bold"><span>EXPECTED IN DRAWER:</span><span>${money(expectedCash)}</span></div>
+    <div class="flex"><span>ACTUAL COUNTED:</span><span>${money(actualCash)}</span></div>
+    <div class="flex bold" style="font-size: 12px;">
+      <span>OVER / SHORT:</span>
+      <span>${overShort >= 0 ? '+' : ''}${money(overShort)} (${overShort === 0 ? 'BALANCED' : overShort > 0 ? 'OVER' : 'SHORT'})</span>
+    </div>
 
-        <div class="double-divider"></div>
+    <div class="double-divider"></div>
 
-        <div class="center" style="font-size: 10px; margin-top: 12px;">
-          --- MANAGER SIGN-OFF ---<br/><br/>
-          Signature: _______________________<br/><br/>
-          * ${business.name.toUpperCase()} LAN NODE *
-        </div>
+    <div class="center" style="font-size: 10px; margin-top: 12px;">
+      --- MANAGER SIGN-OFF ---<br/><br/>
+      Signature: _______________________<br/><br/>
+      * ${business.name.toUpperCase()} LAN NODE *
+    </div>
+  `
 
-        <script>
-          window.onload = function() {
-            window.print();
-            setTimeout(function() { window.close(); }, 400);
-          }
-        </script>
-      </body>
-    </html>
-  `)
-  printWindow.document.close()
+  // Dual-mode: attempt direct ESC/POS thermal first, fall back to iframe.
+  dualPrintThermal(bodyHtml, '80mm', 'counter').then((result) => {
+    if (!result.printed) {
+      console.warn('Z-Report thermal print failed')
+    }
+  })
 }
 
 // ─── Component Props ───────────────────────────────────────────────────────────

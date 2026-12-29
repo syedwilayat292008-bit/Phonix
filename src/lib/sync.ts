@@ -6,6 +6,7 @@ import type {
   KitchenOrder,
   OrderStatus,
   Product,
+  ShiftRecord,
   StockItem,
 } from './data'
 
@@ -15,23 +16,23 @@ export function getServerBaseUrl(): string {
   const customIp = localStorage.getItem('phoenix_server_ip')
   if (customIp && customIp.trim()) {
     const cleanIp = customIp.trim().replace(/^https?:\/\//, '').replace(/\/$/, '')
-    return cleanIp.includes(':') ? `http://${cleanIp}` : `http://${cleanIp}:8000`
+    return cleanIp.includes(':') ? `http://${cleanIp}` : `http://${cleanIp}:9000`
   }
 
   if (typeof window !== 'undefined') {
     const hostname = window.location.hostname || 'localhost'
     const port = window.location.port
 
-    // If served directly by FastAPI (e.g. port 8000), use same origin
-    if (port === '8000') {
+    // If served directly by FastAPI (e.g. port 9000), use same origin
+    if (port === '9000') {
       return window.location.origin
     }
 
-    // If running in Vite dev server (e.g. 5173), target port 8000 on same host
-    return `http://${hostname}:8000`
+    // If running in Vite dev server (e.g. 5173), target port 9000 on same host
+    return `http://${hostname}:9000`
   }
 
-  return 'http://localhost:8000'
+  return 'http://localhost:9000'
 }
 
 export function getServerWsUrl(): string {
@@ -73,8 +74,23 @@ class PhoenixSyncService {
 
   constructor() {
     if (typeof window !== 'undefined') {
+      this.purgeStaleOfflineQueues()
       this.initWebSocket()
     }
+  }
+
+  // ── Purge stale offline queues on init ────────────────────────────────────
+  // Prevents continuous retry loops of bad payloads by clearing leftover
+  // offline order queues left from prior failed syncs.
+  private purgeStaleOfflineQueues() {
+    const staleKeys = ['phoenix_orders_offline', 'phoenix_pending_orders']
+    staleKeys.forEach((key) => {
+      try {
+        localStorage.removeItem(key)
+      } catch (e) {
+        console.warn(`[Phoenix Sync] Failed to purge stale queue ${key}:`, e)
+      }
+    })
   }
 
   // ── WebSocket Connection Manager ─────────────────────────────────────────
@@ -251,6 +267,14 @@ class PhoenixSyncService {
   }
 
   public async submitOrder(order: Partial<KitchenOrder>): Promise<{ id: string; invoiceNumber?: string }> {
+    // Guard: reject 0-item orders before dispatching (avoids HTTP 422 and
+    // corrupt/empty payloads reaching the backend).
+    const itemCount = Array.isArray(order.items) ? order.items.length : 0
+    if (itemCount === 0) {
+      console.warn('[Phoenix Sync] submitOrder blocked: order has 0 items.')
+      return { id: order.id || `ORD-${Date.now()}` }
+    }
+
     const orderId = order.id || `ORD-${Date.now()}`
     const preparedOrder = {
       ...order,
@@ -372,6 +396,89 @@ class PhoenixSyncService {
     }
   }
 
+  // 5b. Shifts
+  public async getActiveShift(): Promise<ShiftRecord | null> {
+    try {
+      return await this.request<ShiftRecord | null>('/api/shifts/active')
+    } catch {
+      return readLocal<ShiftRecord | null>('phoenix_active_shift', null)
+    }
+  }
+
+  public async getShiftHistory(): Promise<ShiftRecord[]> {
+    try {
+      const history = await this.request<ShiftRecord[]>('/api/shifts/history')
+      writeLocal('phoenix_shift_history', history)
+      return history
+    } catch {
+      return readLocal<ShiftRecord[]>('phoenix_shift_history', [])
+    }
+  }
+
+  public async openShift(payload: { openingFloat: number; staffName?: string }): Promise<ShiftRecord> {
+    const record: ShiftRecord = {
+      id: `shift-${Date.now()}`,
+      opened: new Date().toISOString(),
+      closed: '',
+      staff: payload.staffName || 'Admin',
+      sales: 0,
+      orders: 0,
+      expectedCash: payload.openingFloat,
+      countedCash: 0,
+      variance: 0,
+      status: 'Open',
+      movementsCount: 0,
+    }
+    writeLocal('phoenix_active_shift', record)
+    try {
+      return await this.request<ShiftRecord>('/api/shifts/open', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+    } catch {
+      return record
+    }
+  }
+
+  public async closeShift(payload: {
+    countedCash: number
+    notes?: string
+    staffName?: string
+  }): Promise<ShiftRecord> {
+    try {
+      const result = await this.request<ShiftRecord>('/api/shifts/close', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+      writeLocal('phoenix_active_shift', null)
+      return result
+    } catch {
+      const active = readLocal<ShiftRecord | null>('phoenix_active_shift', null)
+      const base: ShiftRecord = active || {
+        id: `shift-${Date.now()}`,
+        opened: new Date().toISOString(),
+        closed: '',
+        staff: payload.staffName || 'Admin',
+        sales: 0,
+        orders: 0,
+        expectedCash: 0,
+        countedCash: 0,
+        variance: 0,
+        status: 'Open',
+        movementsCount: 0,
+      }
+      const closed: ShiftRecord = {
+        ...base,
+        closed: new Date().toISOString(),
+        countedCash: payload.countedCash,
+        variance: payload.countedCash - (base.expectedCash || 0),
+        status: 'Closed',
+      }
+      writeLocal('phoenix_active_shift', null)
+      return closed
+    }
+  }
+
   // 6. Direct Raw ESC/POS Thermal Printing (Port 9100)
   public async printRawThermal(
     content: string,
@@ -451,6 +558,11 @@ export function usePhoenixSync() {
     saveInventory: (items: StockItem[]) => phoenixSync.saveInventoryBulk(items),
     getExpenses: () => phoenixSync.getExpenses(),
     createExpense: (expense: Partial<ExpenseItem>) => phoenixSync.createExpense(expense),
+    getActiveShift: () => phoenixSync.getActiveShift(),
+    getShiftHistory: () => phoenixSync.getShiftHistory(),
+    openShift: (payload: { openingFloat: number; staffName?: string }) => phoenixSync.openShift(payload),
+    closeShift: (payload: { countedCash: number; notes?: string; staffName?: string }) =>
+      phoenixSync.closeShift(payload),
     getProfile: () => phoenixSync.getProfile(),
     saveProfile: (p: Partial<BusinessProfile>) => phoenixSync.saveProfile(p),
     printRawThermal: (content: string, printerIp?: string, kick?: boolean, cut?: boolean) =>

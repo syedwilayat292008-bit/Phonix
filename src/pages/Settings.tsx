@@ -14,6 +14,8 @@ import {
   Receipt,
   Save,
   HardDrive,
+  Server,
+  Printer,
 } from 'lucide-react'
 import type {
   BusinessProfile,
@@ -27,6 +29,7 @@ import type {
 import { normalizeProduct, normalizeStockItem } from '../lib/data'
 import { STORAGE_KEYS, writeStorage, getStorageBytes } from '../lib/storage'
 import { usePhoenixSync } from '../lib/sync'
+import { dualPrintThermal } from '../utils/print'
 
 interface SettingsPageProps {
   businessProfile?: BusinessProfile
@@ -91,9 +94,17 @@ export function SettingsPage(props: SettingsPageProps) {
     tables = [],
     staff = [],
     onRestoreBackup,
+    notify,
   } = props
 
-  const [activeTab, setActiveTab] = useState<'profile' | 'backup_restore'>('backup_restore')
+  // Safe notify wrapper — prop may be undefined.
+  const notifySafe = (message: string) => {
+    if (typeof notify === 'function') {
+      notify(message)
+    }
+  }
+
+  const [activeTab, setActiveTab] = useState<'profile' | 'backup_restore' | 'printers'>('backup_restore')
   const [formData, setFormData] = useState<BusinessProfile>(() => {
     const initial = businessProfile || profile || {}
     return {
@@ -101,6 +112,16 @@ export function SettingsPage(props: SettingsPageProps) {
       ...initial,
     }
   })
+
+  // ─── Printers & Network settings ─────────────────────────────────────────
+  const [serverIp, setServerIp] = useState(() => localStorage.getItem('phoenix_server_ip') || '')
+  const [counterPrinterIp, setCounterPrinterIp] = useState(() => localStorage.getItem('phoenix_printer_counter_ip') || '')
+  const [kitchenPrinterIp, setKitchenPrinterIp] = useState(() => localStorage.getItem('phoenix_printer_kitchen_ip') || '')
+  const [thermalPaper, setThermalPaper] = useState<'80mm' | '58mm'>(() => {
+    const saved = localStorage.getItem('phoenix_thermal_paper')
+    return saved === '58mm' ? '58mm' : '80mm'
+  })
+  const [printerSaved, setPrinterSaved] = useState(false)
 
   // ─── Phoenix sync connection ───────────────────────────────────────────────
   const { getProfile, saveProfile } = usePhoenixSync()
@@ -177,6 +198,68 @@ export function SettingsPage(props: SettingsPageProps) {
     notifyProfileUpdate(formData)
     setSavedSuccess(true)
     setTimeout(() => setSavedSuccess(false), 3000)
+  }
+
+  // Persist printer & network settings to localStorage.
+  const handleSavePrinters = () => {
+    try {
+      if (serverIp.trim()) {
+        localStorage.setItem('phoenix_server_ip', serverIp.trim())
+      } else {
+        localStorage.removeItem('phoenix_server_ip')
+      }
+      if (counterPrinterIp.trim()) {
+        localStorage.setItem('phoenix_printer_counter_ip', counterPrinterIp.trim())
+      } else {
+        localStorage.removeItem('phoenix_printer_counter_ip')
+      }
+      if (kitchenPrinterIp.trim()) {
+        localStorage.setItem('phoenix_printer_kitchen_ip', kitchenPrinterIp.trim())
+      } else {
+        localStorage.removeItem('phoenix_printer_kitchen_ip')
+      }
+      localStorage.setItem('phoenix_thermal_paper', thermalPaper)
+    } catch (e) {
+      console.warn('Failed to save printer settings:', e)
+    }
+    setPrinterSaved(true)
+    setTimeout(() => setPrinterSaved(false), 3000)
+  }
+
+  // Send a test slip to the counter thermal printer (dual-mode).
+  const handleTestPrint = async () => {
+    const testHtml = `
+      <div class="text-center" style="text-align:center;font-family:'Courier New',monospace;">
+        <div style="font-size:14px;font-weight:bold;">PHOENIX RESTRO POS</div>
+        <div style="font-size:10px;">THERMAL PRINTER TEST</div>
+        <div style="border-top:1px dashed #000;margin:6px 0;"></div>
+        <div style="display:flex;justify-content:space-between;">
+          <span>Server:</span><span>${serverIp.trim() || 'auto'}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;">
+          <span>Counter Printer:</span><span>${counterPrinterIp.trim() || 'unset'}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;">
+          <span>Kitchen Printer:</span><span>${kitchenPrinterIp.trim() || 'unset'}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;">
+          <span>Paper Width:</span><span>${thermalPaper}</span>
+        </div>
+        <div style="border-top:1px dashed #000;margin:6px 0;"></div>
+        <div style="text-align:center;font-size:10px;">If this slip printed, your thermal printer is working.</div>
+      </div>
+    `
+    try {
+      const result = await dualPrintThermal(testHtml, thermalPaper, 'counter')
+      if (result.printed) {
+        notifySafe(`Test print sent to thermal printer (${result.mode})`)
+      } else {
+        notifySafe('Test print failed — check printer connection and settings.')
+      }
+    } catch (e) {
+      console.error('Test print error:', e)
+      notifySafe('Test print failed — check printer connection and settings.')
+    }
   }
 
   // Generate selective or full JSON backup
@@ -362,6 +445,16 @@ export function SettingsPage(props: SettingsPageProps) {
             }`}
           >
             JSON Backup &amp; Restore
+          </button>
+          <button
+            onClick={() => setActiveTab('printers')}
+            className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+              activeTab === 'printers'
+                ? 'bg-[#173b35] text-white shadow-sm'
+                : 'text-[#5a716a] hover:text-[#172624]'
+            }`}
+          >
+            Printers &amp; Network
           </button>
         </div>
       </header>
@@ -636,6 +729,123 @@ export function SettingsPage(props: SettingsPageProps) {
                     <Check size={16} /> Database restored successfully! Reloading components...
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: PRINTERS & NETWORK */}
+          {activeTab === 'printers' && (
+            <div className="space-y-6">
+              <div className="rounded-2xl border border-[#dce5e1] bg-white p-6 shadow-sm">
+                <h2 className="mb-4 text-sm font-black uppercase tracking-wider text-[#173b35]">
+                  Phoenix Sync Server
+                </h2>
+                <p className="mb-4 text-xs font-semibold text-[#536c65]">
+                  Enter the LAN IP address of the machine running <code>server.py</code> (Port 9000). All terminals on the network use this to sync orders, invoices, and realtime events.
+                </p>
+                <div>
+                  <label className="mb-1.5 block text-xs font-bold text-[#536c65]">Server IP / Host</label>
+                  <div className="flex items-center gap-2 rounded-xl border border-[#dce5e1] bg-[#fcfdfd] px-3.5 py-2.5">
+                    <Server size={16} className="text-[#8ba099]" />
+                    <input
+                      type="text"
+                      value={serverIp}
+                      onChange={(e) => { setServerIp(e.target.value); setPrinterSaved(false) }}
+                      className="w-full bg-transparent text-xs font-bold text-[#172624] outline-none"
+                      placeholder="e.g. 192.168.1.100"
+                    />
+                  </div>
+                  <p className="mt-1 text-[10px] font-medium text-[#8ba099]">Leave blank to use auto-detected same-origin (Port 9000).</p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-[#dce5e1] bg-white p-6 shadow-sm">
+                <h2 className="mb-4 text-sm font-black uppercase tracking-wider text-[#173b35]">
+                  Thermal Printers (ESC/POS — Port 9100)
+                </h2>
+                <div className="grid gap-5 md:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-bold text-[#536c65]">Counter / Customer Receipt Printer</label>
+                    <div className="flex items-center gap-2 rounded-xl border border-[#dce5e1] bg-[#fcfdfd] px-3.5 py-2.5">
+                      <Printer size={16} className="text-[#8ba099]" />
+                      <input
+                        type="text"
+                        value={counterPrinterIp}
+                        onChange={(e) => { setCounterPrinterIp(e.target.value); setPrinterSaved(false) }}
+                        className="w-full bg-transparent text-xs font-bold text-[#172624] outline-none"
+                        placeholder="e.g. 192.168.1.50"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-bold text-[#536c65]">Kitchen / KOT Printer</label>
+                    <div className="flex items-center gap-2 rounded-xl border border-[#dce5e1] bg-[#fcfdfd] px-3.5 py-2.5">
+                      <Printer size={16} className="text-[#8ba099]" />
+                      <input
+                        type="text"
+                        value={kitchenPrinterIp}
+                        onChange={(e) => { setKitchenPrinterIp(e.target.value); setPrinterSaved(false) }}
+                        className="w-full bg-transparent text-xs font-bold text-[#172624] outline-none"
+                        placeholder="e.g. 192.168.1.51"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <p className="mt-3 text-[10px] font-medium text-[#8ba099]">
+                  Direct ESC/POS printing is attempted first; if the printer is unreachable the app automatically falls back to the on-screen print preview.
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-[#dce5e1] bg-white p-6 shadow-sm">
+                <h2 className="mb-4 text-sm font-black uppercase tracking-wider text-[#173b35]">
+                  Receipt Paper Width
+                </h2>
+                <div className="flex gap-3">
+                  <button
+                    onClick={() => { setThermalPaper('80mm'); setPrinterSaved(false) }}
+                    className={`flex-1 rounded-xl border-2 px-4 py-3 text-xs font-black transition ${
+                      thermalPaper === '80mm'
+                        ? 'border-[#2e8a5b] bg-[#eafaf1] text-[#237048]'
+                        : 'border-[#dce5e1] bg-white text-[#5a716a] hover:border-[#8ba099]'
+                    }`}
+                  >
+                    80mm Standard
+                  </button>
+                  <button
+                    onClick={() => { setThermalPaper('58mm'); setPrinterSaved(false) }}
+                    className={`flex-1 rounded-xl border-2 px-4 py-3 text-xs font-black transition ${
+                      thermalPaper === '58mm'
+                        ? 'border-[#2e8a5b] bg-[#eafaf1] text-[#237048]'
+                        : 'border-[#dce5e1] bg-white text-[#5a716a] hover:border-[#8ba099]'
+                    }`}
+                  >
+                    58mm Compact
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-4">
+                {printerSaved ? (
+                  <span className="flex items-center gap-2 text-xs font-bold text-[#2e8a5b]">
+                    <Check size={16} /> Printer &amp; network settings saved!
+                  </span>
+                ) : (
+                  <span />
+                )}
+                <div className="flex gap-2">
+                  <button
+                    onClick={handleTestPrint}
+                    className="flex items-center gap-2 rounded-xl border border-[#dce5e1] bg-white px-4 py-2.5 text-xs font-black text-[#173b35] shadow-sm transition hover:bg-[#f0f5f3]"
+                  >
+                    <Printer size={14} /> Test Print
+                  </button>
+                  <button
+                    onClick={handleSavePrinters}
+                    className="flex items-center gap-2 rounded-xl bg-[#f36b2b] px-6 py-2.5 text-xs font-black text-white shadow-md transition hover:bg-[#de5c1f]"
+                  >
+                    <Save size={15} /> Save Settings
+                  </button>
+                </div>
               </div>
             </div>
           )}

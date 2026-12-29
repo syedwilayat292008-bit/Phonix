@@ -283,6 +283,22 @@ export type SupplierItem = {
   balance: number
 }
 
+// ─── Shifts & Cash Drawer ─────────────────────────────────────────────────────
+
+export type ShiftRecord = {
+  id: string
+  opened: string
+  closed: string
+  staff: string
+  sales: number
+  orders: number
+  expectedCash: number
+  countedCash: number
+  variance: number
+  status: 'Closed' | 'Open'
+  movementsCount: number
+}
+
 // ─── Initial Fallbacks ────────────────────────────────────────────────────────
 
 export const products: Product[] = []

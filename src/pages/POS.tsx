@@ -118,6 +118,7 @@ type Props = {
   onAdd?: (p: Product) => void
   onQty?: (id: number | string, n: number) => void
   onUpdateCartItem?: (id: number | string, updater: (item: CartItem) => CartItem) => void
+  onSetCart?: (items: CartItem[]) => void
   onTax?: (n: number) => void
   onDiscount?: (n: number) => void
   onTransfer?: () => void
@@ -143,6 +144,7 @@ export function POSTerminal({
   onAdd = () => {},
   onQty = () => {},
   onUpdateCartItem = () => {},
+  onSetCart = () => {},
   onTax = () => {},
   onDiscount = () => {},
   onTransfer = () => {},
@@ -358,6 +360,49 @@ export function POSTerminal({
       return nameMatch || skuMatch || descMatch || dealMatch
     })
   }, [effectiveProducts, category, search])
+
+  // ── Guarded table-switch: load an existing open bill or clear the cart ──
+  // Prevents the "Maximum update depth exceeded" crash by NOT setting the
+  // cart unconditionally. Only acts on real dine-in tables; Takeaway/Pickup
+  // and empty selections leave the cart untouched. When an open bill exists
+  // for the table, its items are mapped back to CartItem shape (via product
+  // lookup); otherwise the cart is cleared only if it is non-empty.
+  useEffect(() => {
+    if (!selectedTable || selectedTable === 'Takeaway' || selectedTable === 'Pickup') {
+      return
+    }
+    const existingOrder = orders.find(
+      (o) =>
+        o.table?.toLowerCase() === selectedTable.toLowerCase() &&
+        o.paymentStatus !== 'Paid' &&
+        o.status !== 'Cancelled'
+    )
+    if (existingOrder && existingOrder.items && existingOrder.items.length > 0) {
+      const mapped: CartItem[] = existingOrder.items.map((oi) => {
+        const product = effectiveProducts.find(
+          (p) => p.name === oi.name || String(p.id) === String(oi.productId ?? '')
+        )
+        return {
+          ...(product || {
+            id: oi.productId ?? oi.name,
+            name: oi.name,
+            category: oi.category || '',
+            price: oi.unitPrice || 0,
+            basePrice: oi.unitPrice || 0,
+          }),
+          qty: oi.qty || 1,
+          note: oi.note,
+          station: oi.station,
+          variantName: oi.variantName,
+          category: oi.category || (product?.category || ''),
+          selectedFlavors: oi.selectedFlavors,
+        } as CartItem
+      })
+      onSetCart(mapped)
+    } else if (cart && cart.length > 0) {
+      onSetCart([])
+    }
+  }, [selectedTable, orders, onSetCart, cart, effectiveProducts])
 
   // ── Active Bills & Tables State ─────────────────────────────────────────────
 

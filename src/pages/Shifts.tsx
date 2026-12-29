@@ -24,8 +24,9 @@ import {
 } from 'lucide-react'
 import { Field, StatCard } from '../components/UI'
 import { makeStaffMember, money } from '../lib/data'
-import type { KitchenOrder, StaffMember, StaffRole } from '../lib/data'
+import type { KitchenOrder, ShiftRecord, StaffMember, StaffRole } from '../lib/data'
 import { usePhoenixSync } from '../lib/sync'
+import { dualPrintThermal } from '../utils/print'
 
 export type CashMovement = {
   id: number
@@ -34,20 +35,6 @@ export type CashMovement = {
   reason: string
   time: string
   staff: string
-}
-
-export type ShiftRecord = {
-  id: string
-  opened: string
-  closed: string
-  staff: string
-  sales: number
-  orders: number
-  expectedCash: number
-  countedCash: number
-  variance: number
-  status: 'Closed' | 'Open'
-  movementsCount: number
 }
 
 interface StaffPageProps {
@@ -72,7 +59,7 @@ export function StaffPage({
   notify
 }: StaffPageProps) {
   // ─── Phoenix sync connection ───────────────────────────────────────────────
-  const { getInvoices, subscribe } = usePhoenixSync()
+  const { getInvoices, subscribe, openShift, closeShift } = usePhoenixSync()
   const [syncOrders, setSyncOrders] = useState<KitchenOrder[]>([])
 
   // Refresh paid orders when payments settle / expenses are logged elsewhere.
@@ -267,7 +254,7 @@ export function StaffPage({
     notify(`${movementForm.type} of ${money(amount)} recorded in drawer log`)
   }
 
-  const handleOpenShift = () => {
+  const handleOpenShift = async () => {
     const now = Date.now()
     setOpenedTimestamp(now)
     localStorage.setItem('phoenix-shift-opened-at', String(now))
@@ -275,10 +262,16 @@ export function StaffPage({
     setMovements([])
     setShiftOpen(true)
     setShowOpenModal(false)
+    // Persist through the sync layer so other terminals see the shift.
+    try {
+      await openShift({ openingFloat: startingFloat, staffName: staffName })
+    } catch (e) {
+      console.warn('Shift open sync failed:', e)
+    }
     notify(`Register shift opened with ${money(startingFloat)} cash float`)
   }
 
-  const handleCloseShift = () => {
+  const handleCloseShift = async () => {
     const now = new Date()
     const shiftId = `SH-${now.getTime().toString().slice(-6)}`
     const counted = Number(cashCount) || expectedCash
@@ -305,17 +298,17 @@ export function StaffPage({
     localStorage.removeItem('phoenix-shift-float')
     setShowCloseModal(false)
     setCashCount('')
+    // Persist closure through the sync layer for LAN-wide visibility.
+    try {
+      await closeShift({ countedCash: counted, notes: undefined, staffName: staffName })
+    } catch (e) {
+      console.warn('Shift close sync failed:', e)
+    }
     notify(`Shift ${shiftId} closed. Variance: ${calcVariance >= 0 ? '+' : ''}${money(calcVariance)}`)
   }
 
-  // Thermal Handover Printing (X-Report / Z-Report)
-  const handlePrintShiftReceipt = (isFinalZ = false, record?: ShiftRecord) => {
-    const printWindow = window.open('', '_blank', 'width=380,height=600')
-    if (!printWindow) {
-      notify('Unable to open print preview. Please check popup permissions.')
-      return
-    }
-
+  // Thermal Handover Printing (X-Report / Z-Report) — dual-mode thermal
+  const handlePrintShiftReceipt = async (isFinalZ = false, record?: ShiftRecord) => {
     const reportTitle = isFinalZ ? 'END OF SHIFT (Z-REPORT)' : 'MID-SHIFT AUDIT (X-REPORT)'
     const shiftCode = record ? record.id : `LIVE-${Date.now().toString().slice(-4)}`
     const pOpened = record ? record.opened : openedAt
@@ -326,88 +319,56 @@ export function StaffPage({
     const pCounted = record ? record.countedCash : (cashCount ? Number(cashCount) : expectedCash)
     const pVariance = record ? record.variance : variance
 
-    const html = `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>${reportTitle} - ${shiftCode}</title>
-          <style>
-            @page { margin: 0; size: 80mm auto; }
-            body {
-              font-family: 'Courier New', Courier, monospace;
-              width: 280px;
-              margin: 0 auto;
-              padding: 12px 6px;
-              font-size: 11px;
-              line-height: 1.35;
-              color: #000;
-            }
-            .text-center { text-align: center; }
-            .text-right { text-align: right; }
-            .bold { font-weight: bold; }
-            .divider { border-bottom: 1px dashed #000; margin: 6px 0; }
-            .double-divider { border-bottom: 2px solid #000; margin: 8px 0; }
-            .row { display: flex; justify-content: space-between; margin: 2px 0; }
-            .title { font-size: 14px; font-weight: bold; margin-bottom: 2px; }
-            .badge { display: inline-block; padding: 2px 6px; border: 1px solid #000; font-size: 10px; margin-top: 4px; }
-          </style>
-        </head>
-        <body>
-          <div class="text-center">
-            <div class="title">PHOENIX RESTRO POS</div>
-            <div>REGISTER CASH DRAWER AUDIT</div>
-            <div class="badge">${reportTitle}</div>
-          </div>
-          <div class="divider"></div>
-          <div class="row"><span>SHIFT ID:</span><span class="bold">${shiftCode}</span></div>
-          <div class="row"><span>CASHIER:</span><span class="bold">${staffName}</span></div>
-          <div class="row"><span>OPENED:</span><span>${pOpened}</span></div>
-          <div class="row"><span>CLOSED:</span><span>${pClosed}</span></div>
-          <div class="double-divider"></div>
-          
-          <div class="bold">SALES SUMMARY</div>
-          <div class="row"><span>Total Revenue:</span><span class="bold">${money(pSales)}</span></div>
-          <div class="row"><span>Paid Orders:</span><span>${pOrders}</span></div>
-          <div class="row"><span>Avg Ticket:</span><span>${pOrders ? money(pSales / pOrders) : money(0)}</span></div>
-          <div class="divider"></div>
-
-          <div class="bold">DRAWER RECONCILIATION</div>
-          <div class="row"><span>Starting Float:</span><span>${money(startingFloat)}</span></div>
-          <div class="row"><span>+ Cash Sales:</span><span>${money(cashSales)}</span></div>
-          <div class="row"><span>+ Paid In:</span><span>${money(paidIn)}</span></div>
-          <div class="row"><span>- Paid Out:</span><span>${money(paidOut)}</span></div>
-          <div class="row bold"><span>Expected Drawer:</span><span>${money(pExpected)}</span></div>
-          <div class="row bold"><span>Counted Drawer:</span><span>${money(pCounted)}</span></div>
-          <div class="row bold"><span>Cash Variance:</span><span>${pVariance >= 0 ? '+' : ''}${money(pVariance)}</span></div>
-          <div class="double-divider"></div>
-
-          <div class="bold">NON-CASH TENDERS</div>
-          <div class="row"><span>Card Settlements:</span><span>${money(cardSales)}</span></div>
-          <div class="row"><span>QR / Online:</span><span>${money(digitalSales)}</span></div>
-          <div class="divider"></div>
-
-          <div style="margin-top: 24px;">
-            <div style="border-bottom: 1px solid #000; height: 20px;"></div>
-            <div class="text-center" style="font-size: 9px; margin-top: 4px;">CASHIER SIGNATURE</div>
-          </div>
-          <div style="margin-top: 18px;">
-            <div style="border-bottom: 1px solid #000; height: 20px;"></div>
-            <div class="text-center" style="font-size: 9px; margin-top: 4px;">MANAGER VERIFICATION</div>
-          </div>
-          <div class="text-center" style="margin-top: 15px; font-size: 8px;">
-            Printed at ${new Date().toLocaleString()} • LAN POS Terminal
-          </div>
-        </body>
-      </html>
+    const bodyHtml = `
+      <div class="text-center">
+        <div class="title">PHOENIX RESTRO POS</div>
+        <div>REGISTER CASH DRAWER AUDIT</div>
+        <div class="badge">${reportTitle}</div>
+      </div>
+      <div class="divider"></div>
+      <div class="row"><span>SHIFT ID:</span><span class="bold">${shiftCode}</span></div>
+      <div class="row"><span>CASHIER:</span><span class="bold">${staffName}</span></div>
+      <div class="row"><span>OPENED:</span><span>${pOpened}</span></div>
+      <div class="row"><span>CLOSED:</span><span>${pClosed}</span></div>
+      <div class="double-divider"></div>
+      <div class="bold">SALES SUMMARY</div>
+      <div class="row"><span>Total Revenue:</span><span class="bold">${money(pSales)}</span></div>
+      <div class="row"><span>Paid Orders:</span><span>${pOrders}</span></div>
+      <div class="row"><span>Avg Ticket:</span><span>${pOrders ? money(pSales / pOrders) : money(0)}</span></div>
+      <div class="divider"></div>
+      <div class="bold">DRAWER RECONCILIATION</div>
+      <div class="row"><span>Starting Float:</span><span>${money(startingFloat)}</span></div>
+      <div class="row"><span>+ Cash Sales:</span><span>${money(cashSales)}</span></div>
+      <div class="row"><span>+ Paid In:</span><span>${money(paidIn)}</span></div>
+      <div class="row"><span>- Paid Out:</span><span>${money(paidOut)}</span></div>
+      <div class="row bold"><span>Expected Drawer:</span><span>${money(pExpected)}</span></div>
+      <div class="row bold"><span>Counted Drawer:</span><span>${money(pCounted)}</span></div>
+      <div class="row bold"><span>Cash Variance:</span><span>${pVariance >= 0 ? '+' : ''}${money(pVariance)}</span></div>
+      <div class="double-divider"></div>
+      <div class="bold">NON-CASH TENDERS</div>
+      <div class="row"><span>Card Settlements:</span><span>${money(cardSales)}</span></div>
+      <div class="row"><span>QR / Online:</span><span>${money(digitalSales)}</span></div>
+      <div class="divider"></div>
+      <div style="margin-top: 24px;">
+        <div style="border-bottom: 1px solid #000; height: 20px;"></div>
+        <div class="text-center" style="font-size: 9px; margin-top: 4px;">CASHIER SIGNATURE</div>
+      </div>
+      <div style="margin-top: 18px;">
+        <div style="border-bottom: 1px solid #000; height: 20px;"></div>
+        <div class="text-center" style="font-size: 9px; margin-top: 4px;">MANAGER VERIFICATION</div>
+      </div>
+      <div class="text-center" style="margin-top: 15px; font-size: 8px;">
+        Printed at ${new Date().toLocaleString()} • LAN POS Terminal
+      </div>
     `
 
-    printWindow.document.write(html)
-    printWindow.document.close()
-    printWindow.focus()
-    setTimeout(() => {
-      printWindow.print()
-      printWindow.close()
-    }, 250)
+    const paper = record ? '80mm' : '80mm'
+    const result = await dualPrintThermal(bodyHtml, paper as '80mm', 'counter')
+    if (result.printed) {
+      notify(`${reportTitle} sent to thermal printer (${result.mode})`)
+    } else {
+      notify('Unable to send report to thermal printer. Check printer connection.')
+    }
   }
 
   // Staff CRUD Handlers
