@@ -555,7 +555,7 @@ export function SettingsPage(props: SettingsPageProps) {
                     ref={logoInputRef}
                     type="file"
                     accept="image/*"
-                    className="hidden"
+                    className="sr-only"
                     onChange={(e) => {
                       const f = e.target.files?.[0]
                       readLogo(f)

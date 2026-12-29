@@ -723,7 +723,7 @@ export function Onboarding({
                           type="file"
                           accept="image/*"
                           onChange={(event) => readLogo(event.target.files?.[0])}
-                          className="hidden"
+                          className="sr-only"
                         />
                       </div>
                       <div className="grid gap-4 sm:grid-cols-2">
