@@ -49,6 +49,8 @@ interface SettingsPageProps {
   staff?: StaffMember[]
   onRestoreBackup?: (backupData: BackupData, type: 'full' | 'menu' | 'inventory' | 'invoices') => void
   notify?: (message: string) => void
+  /** Simple mode: show only the company profile/logo form (no backup/printers). */
+  simpleProfileOnly?: boolean
 }
 
 /** Shape of a JSON backup file (exported or imported). */
@@ -96,6 +98,7 @@ export function SettingsPage(props: SettingsPageProps) {
     staff = [],
     onRestoreBackup,
     notify,
+    simpleProfileOnly,
   } = props
 
   // Safe notify wrapper — prop may be undefined.
@@ -105,7 +108,13 @@ export function SettingsPage(props: SettingsPageProps) {
     }
   }
 
-  const [activeTab, setActiveTab] = useState<'profile' | 'backup_restore' | 'printers'>('backup_restore')
+  const [activeTab, setActiveTab] = useState<'profile' | 'backup_restore' | 'printers'>(
+    simpleProfileOnly ? 'profile' : 'backup_restore'
+  )
+  // In simple/company-only mode, always pin to the profile tab.
+  if (simpleProfileOnly && activeTab !== 'profile') {
+    setActiveTab('profile')
+  }
   const [formData, setFormData] = useState<BusinessProfile>(() => {
     const initial = businessProfile || profile || {}
     return {
@@ -442,9 +451,13 @@ export function SettingsPage(props: SettingsPageProps) {
       {/* Header */}
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[#dce5e1] bg-white px-8 py-5 shadow-sm">
         <div>
-          <h1 className="text-xl font-black tracking-tight text-[#172624]">Company Settings &amp; Backup</h1>
+          <h1 className="text-xl font-black tracking-tight text-[#172624]">
+            {simpleProfileOnly ? 'Company Profile' : 'Company Settings &amp; Backup'}
+          </h1>
           <p className="mt-0.5 text-xs text-[#61766f]">
-            Manage restaurant business identity, tax rates, receipt branding, and JSON backups.
+            {simpleProfileOnly
+              ? 'Business identity and invoice logo.'
+              : 'Manage restaurant business identity, tax rates, receipt branding, and JSON backups.'}
           </p>
         </div>
         <div className="flex items-center gap-2 rounded-xl bg-[#eef3f0] p-1.5">
@@ -456,26 +469,30 @@ export function SettingsPage(props: SettingsPageProps) {
           >
             Restaurant Profile
           </button>
-          <button
-            onClick={() => setActiveTab('backup_restore')}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
-              activeTab === 'backup_restore'
-                ? 'bg-[#173b35] text-white shadow-sm'
-                : 'text-[#5a716a] hover:text-[#172624]'
-            }`}
-          >
-            JSON Backup &amp; Restore
-          </button>
-          <button
-            onClick={() => setActiveTab('printers')}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
-              activeTab === 'printers'
-                ? 'bg-[#173b35] text-white shadow-sm'
-                : 'text-[#5a716a] hover:text-[#172624]'
-            }`}
-          >
-            Printers &amp; Network
-          </button>
+          {!simpleProfileOnly && (
+            <>
+              <button
+                onClick={() => setActiveTab('backup_restore')}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                  activeTab === 'backup_restore'
+                    ? 'bg-[#173b35] text-white shadow-sm'
+                    : 'text-[#5a716a] hover:text-[#172624]'
+                }`}
+              >
+                JSON Backup &amp; Restore
+              </button>
+              <button
+                onClick={() => setActiveTab('printers')}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                  activeTab === 'printers'
+                    ? 'bg-[#173b35] text-white shadow-sm'
+                    : 'text-[#5a716a] hover:text-[#172624]'
+                }`}
+              >
+                Printers &amp; Network
+              </button>
+            </>
+          )}
         </div>
       </header>
 

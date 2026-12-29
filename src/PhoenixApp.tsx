@@ -287,9 +287,10 @@ export default function PhoenixApp() {
   const visibleNavItems = useMemo(() => {
     const items = NAV_ITEMS.filter(item => activeStaff.permissions.includes(item.id))
     if (!isSimpleMode) return items
-    // Simple mode: only POS, Menu (inventory→menu-only), Invoices, Reports, Expenses
+    // Simple mode: POS, Menu (inventory→menu-only), Invoices, Reports, Expenses,
+    // plus a light Company page (profile/logo only — backup & printers hidden).
     return items.filter(item =>
-      ['pos', 'inventory', 'invoices', 'reports', 'expenses'].includes(item.id)
+      ['pos', 'inventory', 'invoices', 'reports', 'expenses', 'settings'].includes(item.id)
     )
   }, [activeStaff, isSimpleMode])
 
@@ -757,7 +758,7 @@ export default function PhoenixApp() {
     expenses:  { title: 'Expenses & Suppliers',         eyebrow: 'Purchasing & operations' },
     staff:     { title: 'Staff & Access',               eyebrow: 'Role-based workspace permissions' },
     shifts:    { title: 'Shift Management',             eyebrow: `${shiftOpen ? 'Live register' : 'Register closed'}  •  Cash reconciliation` },
-    settings:  { title: 'Company & Backup Settings',     eyebrow: 'Restaurant profile, receipt branding & JSON data backup' },
+    settings:  { title: isSimpleMode ? 'Company' : 'Company & Backup Settings',     eyebrow: isSimpleMode ? 'Business identity & invoice logo' : 'Restaurant profile, receipt branding & JSON data backup' },
   }
 
   // ── Router ──────────────────────────────────────────────────────────────────
@@ -867,6 +868,7 @@ export default function PhoenixApp() {
             menuProducts={menuProducts}
             setMenuProducts={setMenuProducts}
             notify={notify}
+            simpleProfileOnly={isSimpleMode}
           />
         )
     }
