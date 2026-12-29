@@ -21,6 +21,7 @@ import {
   X
 } from 'lucide-react'
 import type {
+  AppMode,
   BusinessProfile,
   CartItem,
   Invoice,
@@ -45,6 +46,7 @@ import { ShiftsPage } from './pages/Shifts'
 import { InvoicesPage } from './pages/Invoices'
 import { SettingsPage } from './pages/Settings'
 import { PaymentModal } from './components/PaymentModal'
+import { ModeSelector } from './components/ModeSelector'
 import { LoginPage } from './pages/Login'
 
 type NavItem = { id: Page; label: string; icon: LucideIcon }
@@ -220,6 +222,29 @@ export default function PhoenixApp() {
     return session?.staffId ?? (staff[0]?.id ?? 1)
   })
 
+  // ── App Mode (simple | default) — chosen on first open, persisted ───────────
+  const [appMode, setAppMode] = useState<AppMode | null>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.APP_MODE)
+      if (raw === 'simple' || raw === 'default') return raw as AppMode
+    } catch {
+      /* ignore */
+    }
+    return null
+  })
+
+  const applyAppMode = useCallback((mode: AppMode) => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.APP_MODE, mode)
+    } catch {
+      /* ignore */
+    }
+    setAppMode(mode)
+  }, [])
+
+  // Simple mode restricts navigation to: POS, Menu, Invoices, Reports, Expenses
+  const isSimpleMode = appMode === 'simple'
+
   // ── Session State (Not Persisted) ───────────────────────────────────────────
 
   const [page,               setPage]               = useState<Page>('pos')
@@ -259,10 +284,14 @@ export default function PhoenixApp() {
     [staff, activeStaffId]
   )
 
-  const visibleNavItems = useMemo(
-    () => NAV_ITEMS.filter(item => activeStaff.permissions.includes(item.id)),
-    [activeStaff]
-  )
+  const visibleNavItems = useMemo(() => {
+    const items = NAV_ITEMS.filter(item => activeStaff.permissions.includes(item.id))
+    if (!isSimpleMode) return items
+    // Simple mode: only POS, Menu (inventory→menu-only), Invoices, Reports, Expenses
+    return items.filter(item =>
+      ['pos', 'inventory', 'invoices', 'reports', 'expenses'].includes(item.id)
+    )
+  }, [activeStaff, isSimpleMode])
 
   const tableOptions: string[] = (() => {
     const saved = readStorage<Array<{ name: string }>>(STORAGE_KEYS.TABLES, [], STORAGE_KEYS.TABLES_LEGACY)
@@ -683,6 +712,10 @@ export default function PhoenixApp() {
     setBusiness(null)
   }, [])
 
+  // ── Gate 0: First-open Mode Selection ──────────────────────────────────────
+
+  if (!appMode) return <ModeSelector onSelect={applyAppMode} />
+
   // ── Gate 1: Onboarding ──────────────────────────────────────────────────────
 
   if (!business) return <Onboarding onComplete={completeOnboarding} />
@@ -715,7 +748,7 @@ export default function PhoenixApp() {
     pos:       { title: 'Point of Sale',               eyebrow: `${todayLabel}  •  ${shiftOpen ? 'Shift open' : 'Shift closed'}` },
     tables:    { title: 'Table Management',             eyebrow: `${todayLabel}  •  Live floor plan` },
     kitchen:   { title: 'Kitchen Display',              eyebrow: 'Live order workflow' },
-    inventory: { title: 'Inventory & Menu',             eyebrow: 'Smart stock mapping enabled' },
+    inventory: { title: isSimpleMode ? 'Menu' : 'Inventory & Menu', eyebrow: isSimpleMode ? 'Dishes, deals & extras' : 'Smart stock mapping enabled' },
     invoices:  { title: 'Invoice Records',              eyebrow: `${todayLabel}  •  Receipt archive & reprints` },
     reports:   { title: 'Daily Reports',                eyebrow: `${todayLabel}  •  Paid transactions` },
     expenses:  { title: 'Expenses & Suppliers',         eyebrow: 'Purchasing & operations' },
@@ -779,6 +812,7 @@ export default function PhoenixApp() {
             menuProducts={menuProducts}
             setMenuProducts={setMenuProducts}
             notify={notify}
+            menuOnly={isSimpleMode}
           />
         )
       case 'invoices':
@@ -800,7 +834,7 @@ export default function PhoenixApp() {
           />
         )
       case 'expenses':
-        return <ExpensesPage notify={notify} />
+        return <ExpensesPage notify={notify} hideSuppliers={isSimpleMode} />
       case 'staff':
         return (
           <StaffPage
@@ -890,7 +924,8 @@ export default function PhoenixApp() {
           })}
         </nav>
 
-        {/* Shift status card */}
+        {/* Shift status card (hidden in simple mode — no shift module) */}
+        {!isSimpleMode && (
         <div className="m-3 rounded-2xl border border-white/8 bg-white/5 p-4">
           <div className="mb-3 flex items-center gap-2">
             <span className={`h-2.5 w-2.5 rounded-full ${shiftOpen ? 'bg-[#6bd29d]' : 'bg-[#ed755e]'}`} />
@@ -901,6 +936,7 @@ export default function PhoenixApp() {
             {activeStaff.role} mode · {activeStaff.permissions.length} pages
           </p>
         </div>
+        )}
       </aside>
 
       {/* ── Main Shell ──────────────────────────────────────────────────────── */}
@@ -920,7 +956,8 @@ export default function PhoenixApp() {
 
           <div className="flex items-center gap-2 sm:gap-3">
 
-            {/* Shift Pill */}
+            {/* Shift Pill (hidden in simple mode — no shift module) */}
+            {!isSimpleMode && (
             <button
               type="button"
               onClick={() =>
@@ -938,6 +975,7 @@ export default function PhoenixApp() {
               {shiftOpen ? 'Shift open' : 'Shift closed'}
               <span className="font-medium opacity-55">Manage</span>
             </button>
+            )}
 
             {/* Notifications */}
             <div className="relative" data-dropdown>
@@ -1016,7 +1054,14 @@ export default function PhoenixApp() {
 
               {profileOpen && (
                 <div className="absolute right-0 top-12 w-52 rounded-xl border border-[#dfe6e2] bg-white p-2 text-xs shadow-xl">
-                  {activeStaff.permissions.includes('staff') && (
+                  <button
+                    type="button"
+                    onClick={() => { setProfileOpen(false); applyAppMode(isSimpleMode ? 'default' : 'simple') }}
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-[#f3f6f4]"
+                  >
+                    <LayoutGrid size={12} /> Switch to {isSimpleMode ? 'Default' : 'Simple'} Mode
+                  </button>
+                  {activeStaff.permissions.includes('staff') && !isSimpleMode && (
                     <button
                       type="button"
                       onClick={() => { setProfileOpen(false); setPage('staff') }}

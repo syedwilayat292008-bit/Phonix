@@ -12,6 +12,9 @@ export type Page =
   | 'shifts'
   | 'settings'
 
+/** Application display mode selected on first open. */
+export type AppMode = 'simple' | 'default'
+
 // ─── Business Profile ─────────────────────────────────────────────────────────
 
 export type BusinessProfile = {

@@ -34,6 +34,7 @@ export const STORAGE_KEYS = {
   SUPPLIER_PAYMENTS: 'phoenix_supplier_payments',
   CASH_MOVEMENTS: 'phoenix_live_cash_movements',
   RESERVATIONS: 'phoenix_live_reservations',
+  APP_MODE: 'phoenix_app_mode',
 } as const
 
 // ─── Storage Helpers with Loop Prevention ─────────────────────────────────────

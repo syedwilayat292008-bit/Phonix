@@ -250,7 +250,13 @@ function buildSuppliers(inventory: InventoryItem[], storedSuppliers: Supplier[])
   })
 }
 
-export function ExpensesPage({ notify }: { notify: (s: string) => void }) {
+export function ExpensesPage({
+  notify,
+  hideSuppliers = false,
+}: {
+  notify: (s: string) => void
+  hideSuppliers?: boolean
+}) {
   const [tab, setTab] = useState<'Expenses' | 'Suppliers'>('Expenses')
   const [showAddModal, setShowAddModal] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -831,7 +837,7 @@ export function ExpensesPage({ notify }: { notify: (s: string) => void }) {
         <div className="flex flex-col justify-between gap-3 border-b border-[#e9eeeb] p-4 sm:flex-row sm:items-center sm:p-5">
           <div className="flex items-center gap-3">
             <div className="flex rounded-xl bg-[#f0f4f2] p-1">
-              {(['Expenses', 'Suppliers'] as const).map((item) => (
+              {(hideSuppliers ? (['Expenses'] as const) : (['Expenses', 'Suppliers'] as const)).map((item) => (
                 <button
                   key={item}
                   type="button"

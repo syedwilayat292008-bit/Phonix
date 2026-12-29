@@ -47,6 +47,7 @@ interface InventoryPageProps {
   menuProducts?: Product[]
   setMenuProducts?: Dispatch<SetStateAction<Product[]>>
   notify?: (msg: string) => void
+  menuOnly?: boolean
 }
 
 export function InventoryPage({
@@ -54,8 +55,9 @@ export function InventoryPage({
   setStock: setStockProp,
   menuProducts: propProducts = [],
   setMenuProducts: setMenuProductsProp,
+  menuOnly = false,
 }: InventoryPageProps) {
-  const [activeTab, setActiveTab] = useState<'stock' | 'dishes' | 'deals' | 'extras'>('stock')
+  const [activeTab, setActiveTab] = useState<'stock' | 'dishes' | 'deals' | 'extras'>(menuOnly ? 'dishes' : 'stock')
   const [items, setItems] = useState<StockItem[]>(() => {
     try {
       const stored = readStorage<unknown[] | null>(
@@ -480,19 +482,21 @@ export function InventoryPage({
         {/* Tab Navigation & Search Bar */}
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#dce5e1] bg-white p-4 shadow-sm">
           <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-[#f0f4f2] p-1">
-            <button
-              onClick={() => {
-                setActiveTab('stock')
-                setSelectedCategory('All')
-              }}
-              className={`rounded-lg px-4 py-2 text-xs font-black transition ${
-                activeTab === 'stock'
-                  ? 'bg-white text-[#172624] shadow-sm'
-                  : 'text-[#61766f] hover:text-[#172624]'
-              }`}
-            >
-              Stock Ledger ({items.length})
-            </button>
+            {!menuOnly && (
+              <button
+                onClick={() => {
+                  setActiveTab('stock')
+                  setSelectedCategory('All')
+                }}
+                className={`rounded-lg px-4 py-2 text-xs font-black transition ${
+                  activeTab === 'stock'
+                    ? 'bg-white text-[#172624] shadow-sm'
+                    : 'text-[#61766f] hover:text-[#172624]'
+                }`}
+              >
+                Stock Ledger ({items.length})
+              </button>
+            )}
             <button
               onClick={() => {
                 setActiveTab('dishes')
