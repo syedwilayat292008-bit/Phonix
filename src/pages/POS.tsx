@@ -160,6 +160,7 @@ export function POSTerminal({
     phone: '',
     taxNumber: '',
     currency: 'PKR',
+    logoUrl: '',
   })
   const [paperSize, setPaperSize] = useState<ThermalPaperSize>('80mm')
   const [takeawayToken, setTakeawayToken] = useState<number>(() => Math.floor(10 + Math.random() * 89))
@@ -204,6 +205,7 @@ export function POSTerminal({
         taxNumber: String(parsed.taxNumber || parsed.ntn || ''),
         currency: String(parsed.currency || 'PKR'),
         receiptFooterMessage: String(parsed.receiptFooter || ''),
+        logoUrl: String(parsed.logo || ''),
       })
     }
 
@@ -1099,7 +1101,13 @@ export function POSTerminal({
                         isDeal ? 'bg-[#fff3ec]' : product.tone || 'bg-[#fff1e8]'
                       }`}
                     >
-                      {isDeal ? (
+                      {product.image ? (
+                        <img
+                          src={product.image}
+                          alt={product.name}
+                          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                        />
+                      ) : isDeal ? (
                         <Gift size={36} className="text-[#f36b2b] transition duration-300 group-hover:scale-110" />
                       ) : (
                         <MenuIcon

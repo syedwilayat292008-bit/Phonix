@@ -68,7 +68,7 @@ export function InvoicesPage({
           fbrPosId: p.fbrPosId || '',
           currency: p.currency || 'Rs.',
           receiptFooterMessage: p.receiptFooterMessage || '',
-          logoUrl: p.logoUrl || '',
+          logoUrl: p.logo || p.logoUrl || '',
         }
       }
     } catch (e) {
@@ -111,7 +111,7 @@ export function InvoicesPage({
           fbrPosId: p.fbrPosId || '',
           currency: p.currency || 'Rs.',
           receiptFooterMessage: p.receiptFooterMessage || 'Thank you for dining with us!',
-          logoUrl: p.logoUrl || '',
+          logoUrl: p.logo || p.logoUrl || '',
         })
       }
     } catch (e) {
@@ -294,6 +294,23 @@ export function InvoicesPage({
     try {
       const rawItems = order.items || []
 
+    // Build a product-image lookup from the stored menu so invoice lines can
+    // show a thumbnail next to each item name.
+    const menuRaw = readStorage<unknown[] | null>(STORAGE_KEYS.MENU, null, STORAGE_KEYS.MENU_LEGACY)
+    const imageMap = new Map<string, string>()
+    if (Array.isArray(menuRaw)) {
+      menuRaw.forEach((m) => {
+        const rec = (m || {}) as Record<string, unknown>
+        const id = String(rec.id ?? '')
+        const name = String(rec.name ?? '')
+        const img = typeof rec.image === 'string' ? rec.image : ''
+        if (img) {
+          if (id) imageMap.set('id:' + id, img)
+          if (name) imageMap.set('name:' + name, img)
+        }
+      })
+    }
+
       await printA4Invoice({
         business: businessProfile,
         invoiceNumber: String(order.id),
@@ -320,6 +337,7 @@ export function InvoicesPage({
             id: String(it.productId ?? it.name),
             name: it.name,
             variant: it.variantName,
+            image: imageMap.get('id:' + String(it.productId ?? '')) || imageMap.get('name:' + it.name),
             category: it.category,
             quantity: qty,
             unitPrice: price,

@@ -128,6 +128,7 @@ export type Product = {
   variantName?: string
   recipeMultiplier?: number
   selectedFlavors?: string[]
+  image?: string
 }
 
 export type CartItem = Product & {

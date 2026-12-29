@@ -12,6 +12,7 @@ import {
   Boxes,
   Sparkles,
   Gift,
+  ImagePlus,
   Upload,
   Download,
   FileJson,
@@ -751,6 +752,13 @@ export function InventoryPage({
                     <div>
                       <div className="flex items-start justify-between">
                         <div>
+                          {prod.image && (
+                            <img
+                              src={prod.image}
+                              alt={prod.name}
+                              className="mb-2 h-20 w-full rounded-xl border border-[#e8f0ec] object-cover"
+                            />
+                          )}
                           <span className="rounded-lg bg-[#eef3f0] px-2 py-0.5 text-[9px] font-bold text-[#173b35]">
                             {prod.category}
                           </span>
@@ -880,6 +888,13 @@ export function InventoryPage({
                     <div>
                       <div className="flex items-start justify-between">
                         <div>
+                          {deal.image && (
+                            <img
+                              src={deal.image}
+                              alt={deal.name}
+                              className="mb-2 h-20 w-full rounded-xl border border-[#fcdcd0] object-cover"
+                            />
+                          )}
                           <span className="rounded-lg bg-[#fff1eb] px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-[#f36b2b]">
                             COMBO DEAL
                           </span>
@@ -1363,6 +1378,19 @@ function ProductOrDealModal({
   const [variantPrice, setVariantPrice] = useState<number>(0)
   const [variantMultiplier, setVariantMultiplier] = useState<number>(1)
 
+  // Menu item image (dishes & deals only)
+  const productImageInputRef = useRef<HTMLInputElement>(null)
+  const readProductImage = (file?: File) => {
+    if (!file) return
+    if (!file.type.startsWith('image/')) return
+    if (file.size > 2_000_000) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      setFormData({ ...formData, image: String(reader.result) })
+    }
+    reader.readAsDataURL(file)
+  }
+
   const addDealComponent = () => {
     if (!dealItemInput.trim()) return
     setFormData({
@@ -1449,6 +1477,64 @@ function ProductOrDealModal({
               required
             />
           </div>
+
+          {itemType !== 'extra' && (
+            <div className="sm:col-span-2">
+              <label className="mb-1 block font-bold text-[#536c65]">Item Image</label>
+              <div className="flex items-center gap-3 rounded-xl border border-[#cbdad4] bg-[#fcfdfd] p-3">
+                <button
+                  type="button"
+                  onClick={() => productImageInputRef.current?.click()}
+                  className="group grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-xl border border-[#d5e0db] bg-white text-[#8b9c97] transition hover:border-[#f18f62]"
+                >
+                  {formData.image ? (
+                    <img
+                      src={formData.image}
+                      alt={formData.name || 'preview'}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <ImagePlus size={22} className="text-[#ec6428]" />
+                  )}
+                </button>
+                <div className="flex-1">
+                  <p className="text-[10px] font-bold text-[#536c65]">
+                    PNG, JPG, WEBP. Max 2 MB. Shows in POS menu & invoice.
+                  </p>
+                  <div className="mt-2 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => productImageInputRef.current?.click()}
+                      className="rounded-lg bg-[#173b35] px-3 py-1.5 text-[10px] font-bold text-white"
+                    >
+                      <Upload size={11} className="mr-1 inline" />
+                      Upload
+                    </button>
+                    {formData.image && (
+                      <button
+                        type="button"
+                        onClick={() => setFormData({ ...formData, image: '' })}
+                        className="rounded-lg border border-[#dce5e1] px-3 py-1.5 text-[10px] font-bold"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input
+                  ref={productImageInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    readProductImage(f)
+                    if (productImageInputRef.current) productImageInputRef.current.value = ''
+                  }}
+                />
+              </div>
+            </div>
+          )}
 
           <div>
             <label className="mb-1 block font-bold text-[#536c65]">Category</label>

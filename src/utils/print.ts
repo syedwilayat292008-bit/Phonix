@@ -46,6 +46,7 @@ export interface PrintOrderItem {
   id: string;
   name: string;
   variant?: string;
+  image?: string;
   quantity: number;
   unitPrice: number;
   totalPrice: number;
@@ -323,7 +324,7 @@ function getThermalCss(size: ThermalPaperSize): string {
     body {
       width: ${printableWidth};
       margin: 0 auto;
-      padding: ${is58mm ? '2mm 1mm 10mm 1mm' : '4mm 2mm 14mm 2mm'};
+      padding: ${is58mm ? '1.5mm 1mm 8mm 1mm' : '3mm 2mm 10mm 2mm'};
       font-size: ${fontSizeBase};
       font-family: 'Courier New', Courier, monospace, sans-serif;
       font-weight: 500;
@@ -349,6 +350,13 @@ function getThermalCss(size: ThermalPaperSize): string {
     .brand-info {
       font-size: ${fontSizeSub};
       line-height: 1.2;
+    }
+    .brand-logo {
+      max-height: ${is58mm ? '34px' : '46px'};
+      max-width: ${is58mm ? '34mm' : '52mm'};
+      object-fit: contain;
+      margin: 0 auto 2px;
+      display: block;
     }
 
     /* Dividers */
@@ -737,12 +745,15 @@ export function generateThermalReceiptHtml(data: ThermalReceiptData): string {
     <body>
       <div class="text-center">
         ${data.reprint ? '<div class="reprint-badge">*** DUPLICATE REPRINT ***</div>' : ''}
+        ${data.business.logoUrl ? `<img src="${escapeHtml(data.business.logoUrl)}" alt="logo" class="brand-logo" />` : ''}
         <div class="brand-title">${escapeHtml(data.business.name || 'PHOENIX RESTRO POS')}</div>
         ${data.business.tagline ? `<div class="brand-tagline">${escapeHtml(data.business.tagline)}</div>` : ''}
-        ${data.business.address ? `<div class="brand-info">${escapeHtml(data.business.address)}</div>` : ''}
-        ${data.business.phone ? `<div class="brand-info">Tel: ${escapeHtml(data.business.phone)}</div>` : ''}
-        ${data.business.taxNumber ? `<div class="brand-info">NTN/STRN: ${escapeHtml(data.business.taxNumber)}</div>` : ''}
-        ${data.business.fbrPosId ? `<div class="brand-info">FBR POS ID: ${escapeHtml(data.business.fbrPosId)}</div>` : ''}
+        ${[
+          data.business.address,
+          data.business.phone ? `Tel: ${data.business.phone}` : '',
+          data.business.taxNumber ? `NTN: ${data.business.taxNumber}` : '',
+          data.business.fbrPosId ? `FBR: ${data.business.fbrPosId}` : '',
+        ].filter(Boolean).map((line) => `<div class="brand-info">${escapeHtml(line)}</div>`).join('')}
       </div>
 
       <div class="dashed-line"></div>
@@ -970,7 +981,10 @@ export function generateA4InvoiceHtml(data: A4InvoiceData): string {
 
   const rowsHtml = data.items
     .map((item, idx) => {
-      let desc = escapeHtml(item.name);
+      const imgThumb = item.image
+        ? `<img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.name)}" style="height:36px;width:36px;object-fit:cover;border-radius:4px;border:1px solid #e2e8f0;vertical-align:middle;margin-right:8px;" />`
+        : '';
+      let desc = `${imgThumb}${escapeHtml(item.name)}`;
       if (item.variant) desc += ` &bull; <em>Size: ${escapeHtml(item.variant)}</em>`;
       if (item.selectedFlavors?.length) desc += `<br><small>Flavors: ${escapeHtml(item.selectedFlavors.join(', '))}</small>`;
       if (item.extras?.length) desc += `<br><small>Extras: ${escapeHtml(item.extras.map((e) => e.name).join(', '))}</small>`;
@@ -999,12 +1013,15 @@ export function generateA4InvoiceHtml(data: A4InvoiceData): string {
     </head>
     <body>
       <div class="a4-header">
-        <div>
-          <div class="brand-name">${escapeHtml(data.business.name || 'Phoenix Restro POS')}</div>
-          <div class="brand-tagline">${escapeHtml(data.business.tagline || 'Restaurant POS')}</div>
-          <div class="brand-meta">${escapeHtml(data.business.address || '')}</div>
-          <div class="brand-meta">Phone: ${escapeHtml(data.business.phone || '')} &bull; Email: ${escapeHtml(data.business.email || '')}</div>
-          ${data.business.taxNumber ? `<div class="brand-meta"><strong>NTN / Tax ID:</strong> ${escapeHtml(data.business.taxNumber)}</div>` : ''}
+        <div style="display:flex;align-items:flex-start;gap:12px;">
+          ${data.business.logoUrl ? `<img src="${escapeHtml(data.business.logoUrl)}" alt="logo" style="height:54px;width:54px;object-fit:contain;border:1px solid #e2e8f0;border-radius:6px;padding:2px;background:#fff;" />` : ''}
+          <div style="flex:1;">
+            <div class="brand-name">${escapeHtml(data.business.name || 'Phoenix Restro POS')}</div>
+            <div class="brand-tagline">${escapeHtml(data.business.tagline || 'Restaurant POS')}</div>
+            <div class="brand-meta">${escapeHtml(data.business.address || '')}</div>
+            <div class="brand-meta">Phone: ${escapeHtml(data.business.phone || '')} &bull; Email: ${escapeHtml(data.business.email || '')}</div>
+            ${data.business.taxNumber ? `<div class="brand-meta"><strong>NTN / Tax ID:</strong> ${escapeHtml(data.business.taxNumber)}</div>` : ''}
+          </div>
         </div>
         <div>
           <div class="doc-type-title">TAX INVOICE</div>

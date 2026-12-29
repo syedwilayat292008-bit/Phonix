@@ -6,6 +6,7 @@ import {
   DollarSign,
   Download,
   Upload,
+  ImagePlus,
   Database,
   Check,
   AlertTriangle,
@@ -146,6 +147,25 @@ export function SettingsPage(props: SettingsPageProps) {
   const [storageUsed, setStorageUsed] = useState('0 KB')
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const logoInputRef = useRef<HTMLInputElement>(null)
+
+  // Read a company logo image as a data URL for the invoice/receipt header.
+  const readLogo = (file?: File) => {
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      notifySafe('Please choose an image file for the logo')
+      return
+    }
+    if (file.size > 2_000_000) {
+      notifySafe('Logo must be smaller than 2 MB')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      setFormData({ ...formData, logo: String(reader.result) })
+    }
+    reader.readAsDataURL(file)
+  }
 
   const notifyProfileUpdate = (updated: BusinessProfile) => {
     const updateFn = onUpdateProfile || onSaveProfile || setBusinessProfile || setProfile
@@ -469,6 +489,64 @@ export function SettingsPage(props: SettingsPageProps) {
                 <h2 className="mb-4 text-sm font-black uppercase tracking-wider text-[#173b35]">
                   Business Identification
                 </h2>
+
+                <div className="mb-5 flex items-center gap-4 rounded-2xl border border-[#dce5e1] bg-[#fafcfb] p-4">
+                  <button
+                    type="button"
+                    onClick={() => logoInputRef.current?.click()}
+                    className="group grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-2xl border border-[#d5e0db] bg-white text-[#8b9c97] transition hover:border-[#f18f62]"
+                  >
+                    {formData.logo ? (
+                      <img
+                        src={formData.logo}
+                        alt="Company logo preview"
+                        className="h-full w-full object-contain p-2"
+                      />
+                    ) : (
+                      <span className="text-center">
+                        <ImagePlus size={22} className="mx-auto text-[#ec6428]" />
+                        <span className="mt-2 block text-[8px] font-bold">LOGO</span>
+                      </span>
+                    )}
+                  </button>
+                  <div className="flex-1">
+                    <p className="text-[11px] font-extrabold text-[#172624]">Company logo</p>
+                    <p className="mt-1 text-[9px] leading-4 text-[#7d918a]">
+                      PNG, JPG, WEBP, or SVG. Maximum 2 MB. Shown on invoices & receipts.
+                    </p>
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => logoInputRef.current?.click()}
+                        className="flex items-center gap-2 rounded-lg bg-[#173b35] px-3 py-2 text-[8px] font-extrabold text-white"
+                      >
+                        <Upload size={12} />
+                        Upload logo
+                      </button>
+                      {formData.logo && (
+                        <button
+                          type="button"
+                          onClick={() => setFormData({ ...formData, logo: '' })}
+                          className="rounded-lg border border-[#dce5e1] px-3 py-2 text-[8px] font-bold"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      readLogo(f)
+                      if (logoInputRef.current) logoInputRef.current.value = ''
+                    }}
+                  />
+                </div>
+
                 <div className="grid gap-5 md:grid-cols-2">
                   <div>
                     <label className="mb-1.5 block text-xs font-bold text-[#536c65]">
