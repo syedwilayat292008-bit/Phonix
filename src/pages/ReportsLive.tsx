@@ -206,6 +206,20 @@ function buildReportData(
     })
   })
 
+  // Every identifier an invoice record carries (invoice number, order id,
+  // internal id). Orders that share a physical bill with an invoice are
+  // deduplicated against these keys so the same sale is not listed twice
+  // (e.g. once as "inv-26104" from invoices and once as "k-1001" from orders).
+  const invoiceKeys = new Set<string>()
+  invoices.forEach((inv) => {
+    const iv = str(inv.invoiceNumber)
+    if (iv) invoiceKeys.add(iv)
+    const iid = str(inv.id)
+    if (iid) invoiceKeys.add(iid)
+    const iord = str(inv.orderId)
+    if (iord) invoiceKeys.add(iord)
+  })
+
   orders.forEach((ord) => {
     if (
       str(ord.paymentStatus) !== 'Paid' &&
@@ -218,7 +232,7 @@ function buildReportData(
     }
     const id = str(ord.id) || str(ord.orderNumber) || str(ord.invoiceNumber) || `ORD-${Math.random()}`
     const matchKey = str(ord.invoiceNumber) || str(ord.orderNumber) || str(ord.id) || id
-    if (!ticketMap.has(matchKey) && !ticketMap.has(id)) {
+    if (!ticketMap.has(matchKey) && !ticketMap.has(id) && !invoiceKeys.has(matchKey) && !invoiceKeys.has(id)) {
       const ts = parseItemTimestamp(ord)
       ticketMap.set(id, {
         id,
@@ -246,7 +260,7 @@ function buildReportData(
 
   if (Array.isArray(propOrders) && propOrders.length > 0) {
     propOrders.forEach((pOrd) => {
-      if (pOrd.paymentStatus === 'Paid' && !ticketMap.has(String(pOrd.id))) {
+      if (pOrd.paymentStatus === 'Paid' && !ticketMap.has(String(pOrd.id)) && !invoiceKeys.has(String(pOrd.id))) {
         const ts = parseItemTimestamp(pOrd)
         ticketMap.set(String(pOrd.id), {
           id: String(pOrd.id),
