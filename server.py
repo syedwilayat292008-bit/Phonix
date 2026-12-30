@@ -100,7 +100,10 @@ def init_dbs() -> None:
                 id TEXT PRIMARY KEY,
                 name TEXT, category TEXT, price REAL, base_price REAL,
                 tone TEXT, sku TEXT, description TEXT, station TEXT,
-                item_type TEXT, deal_items TEXT, active INTEGER DEFAULT 1,
+                preparation_station TEXT, item_type TEXT, deal_items TEXT,
+                recipe TEXT, variants TEXT, selected_flavors TEXT,
+                image TEXT, prep REAL, sold REAL,
+                active INTEGER DEFAULT 1,
                 created_at TEXT
             );
             INSERT OR IGNORE INTO profile (id, company_name) VALUES (1, 'Phoenix Restro POS');
@@ -320,6 +323,13 @@ class MenuItemModel(BaseModel):
     item_type: Optional[str] = None
     dealItems: Optional[list[str]] = None
     deal_items: Optional[list[str]] = None
+    recipe: Optional[list[dict]] = None
+    variants: Optional[list[dict]] = None
+    selectedFlavors: Optional[list[str]] = None
+    selected_flavors: Optional[list[str]] = None
+    image: Optional[str] = None
+    prep: Optional[float] = None
+    sold: Optional[float] = None
     active: Optional[bool] = True
 
 
@@ -429,6 +439,46 @@ def row_to_dict(row: sqlite3.Row) -> dict:
     return dict(row) if row else {}
 
 
+def load_json(raw, fallback=None):
+    """Parse a JSON string stored in a SQLite column; return fallback on failure."""
+    if raw is None or raw == "":
+        return fallback if fallback is not None else []
+    if isinstance(raw, (list, dict)):
+        return raw
+    try:
+        return json.loads(raw)
+    except Exception:
+        return fallback if fallback is not None else []
+
+
+def ensure_columns(conn: sqlite3.Connection, table: str, columns: dict) -> None:
+    """Add any missing columns to an existing table (non-destructive migration)."""
+    try:
+        existing = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        for col, col_type in columns.items():
+            if col not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}")
+                conn.commit()
+                print(f"[migrate] Added column '{col}' to {table}")
+    except Exception as e:
+        print(f"[migrate] {table}: {e}")
+
+
+# ─── NON-DESTRUCTIVE MIGRATIONS FOR EXISTING DATABASES ───────────────────────
+# Runs after ensure_columns is defined so existing menu tables pick up the
+# new columns (image, recipe, variants, prep, sold, preparation_station).
+with db("catalog") as c:
+    ensure_columns(c, "menu", {
+        "preparation_station": "TEXT DEFAULT ''",
+        "recipe": "TEXT DEFAULT '[]'",
+        "variants": "TEXT DEFAULT '[]'",
+        "selected_flavors": "TEXT DEFAULT '[]'",
+        "image": "TEXT DEFAULT ''",
+        "prep": "REAL DEFAULT 0",
+        "sold": "REAL DEFAULT 0",
+    })
+
+
 def escpos_connect(printer_ip: str, port: int = 9100, timeout: float = 2.0):
     """Open a raw TCP socket to an ESC/POS printer on port 9100."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -525,7 +575,31 @@ async def save_profile(body: ProfileModel):
 async def get_menu():
     with db("catalog") as c:
         rows = c.execute("SELECT * FROM menu WHERE active=1 ORDER BY category, name").fetchall()
-    return [row_to_dict(r) for r in rows]
+    result = []
+    for r in rows:
+        d = dict(r)
+        result.append({
+            "id": d.get("id"),
+            "name": d.get("name"),
+            "category": d.get("category"),
+            "price": d.get("price"),
+            "basePrice": d.get("base_price"),
+            "tone": d.get("tone"),
+            "sku": d.get("sku"),
+            "description": d.get("description"),
+            "station": d.get("station"),
+            "preparationStation": d.get("preparation_station"),
+            "itemType": d.get("item_type"),
+            "dealItems": load_json(d.get("deal_items"), []),
+            "recipe": load_json(d.get("recipe"), []),
+            "variants": load_json(d.get("variants"), []),
+            "selectedFlavors": load_json(d.get("selected_flavors"), []),
+            "image": d.get("image"),
+            "prep": d.get("prep"),
+            "sold": d.get("sold"),
+            "active": bool(d.get("active", 1)),
+        })
+    return result
 
 
 @app.post("/api/menu/bulk")
@@ -535,19 +609,26 @@ async def menu_bulk(items: list[MenuItemModel]):
             i = item.model_dump(exclude_none=True)
             cid = str(i.get("id") or gen_id("P"))
             c.execute(
-                "INSERT OR REPLACE INTO menu (id, name, category, price, base_price, tone, sku, description, station, item_type, deal_items, active, created_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO menu (id, name, category, price, base_price, tone, sku, description, station, preparation_station, item_type, deal_items, recipe, variants, selected_flavors, image, prep, sold, active, created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     cid, i.get("name", ""), i.get("category", ""),
                     float(i.get("price") or i.get("basePrice") or i.get("base_price") or 0),
                     float(i.get("basePrice") or i.get("base_price") or 0),
                     i.get("tone"), i.get("sku"), i.get("description"),
-                    i.get("station"), i.get("itemType") or i.get("item_type"),
+                    i.get("station"), i.get("preparationStation") or i.get("preparation_station"),
+                    i.get("itemType") or i.get("item_type"),
                     json.dumps(i.get("dealItems") or i.get("deal_items") or []),
+                    json.dumps(i.get("recipe") or []),
+                    json.dumps(i.get("variants") or []),
+                    json.dumps(i.get("selectedFlavors") or i.get("selected_flavors") or []),
+                    i.get("image") or "",
+                    float(i.get("prep") or 0),
+                    float(i.get("sold") or 0),
                     1 if i.get("active", True) else 0, now_iso(),
                 ),
             )
-    await broadcast("stock:updated", items)
+    await broadcast("menu:updated", items)
     return {"status": "ok", "count": len(items)}
 
 

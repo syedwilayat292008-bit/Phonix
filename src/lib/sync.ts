@@ -189,6 +189,10 @@ class PhoenixSyncService {
     } else if (event === 'stock:updated') {
       writeLocal('phoenix_inventory', data)
       writeLocal('phoenix_inventory_items', data)
+    } else if (event === 'menu:updated') {
+      if (Array.isArray(data) && data.length > 0) {
+        writeLocal('phoenix_menu_products', data)
+      }
     } else if (event === 'expense:logged') {
       const expenses = readLocal<ExpenseItem[]>('phoenix_expenses', [])
       writeLocal('phoenix_expenses', [data, ...expenses.filter((e) => e.id !== d.id)])
@@ -334,8 +338,13 @@ class PhoenixSyncService {
   public async getMenu(): Promise<Product[]> {
     try {
       const menu = await this.request<Product[]>('/api/menu')
-      writeLocal('phoenix_menu_products', menu)
-      return menu
+      // Only overwrite local storage when the server actually has menu data.
+      // An empty server response must NOT wipe an imported/local menu.
+      if (menu && menu.length > 0) {
+        writeLocal('phoenix_menu_products', menu)
+        return menu
+      }
+      return readLocal<Product[]>('phoenix_menu_products', [])
     } catch {
       return readLocal<Product[]>('phoenix_menu_products', [])
     }
@@ -344,10 +353,26 @@ class PhoenixSyncService {
   public async getInventory(): Promise<StockItem[]> {
     try {
       const stock = await this.request<StockItem[]>('/api/inventory')
-      writeLocal('phoenix_inventory', stock)
-      return stock
+      if (stock && stock.length > 0) {
+        writeLocal('phoenix_inventory', stock)
+        return stock
+      }
+      return readLocal<StockItem[]>('phoenix_inventory', [])
     } catch {
       return readLocal<StockItem[]>('phoenix_inventory', [])
+    }
+  }
+
+  /** Push the full menu (with images, recipes, variants, dealItems) to the server. */
+  public async saveMenuBulk(items: Product[]): Promise<void> {
+    try {
+      await this.request('/api/menu/bulk', {
+        method: 'POST',
+        body: JSON.stringify(items),
+      })
+    } catch {
+      // Offline — the local menu is already saved; will sync later.
+      console.warn('[Phoenix Sync] saveMenuBulk offline; menu kept locally.')
     }
   }
 
@@ -554,6 +579,7 @@ export function usePhoenixSync() {
     getOrders: (status?: OrderStatus) => phoenixSync.getOrders(status),
     getInvoices: () => phoenixSync.getInvoices(),
     getMenu: () => phoenixSync.getMenu(),
+    saveMenu: (items: Product[]) => phoenixSync.saveMenuBulk(items),
     getInventory: () => phoenixSync.getInventory(),
     saveInventory: (items: StockItem[]) => phoenixSync.saveInventoryBulk(items),
     getExpenses: () => phoenixSync.getExpenses(),

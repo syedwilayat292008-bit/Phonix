@@ -134,7 +134,7 @@ export function SettingsPage(props: SettingsPageProps) {
   const [printerSaved, setPrinterSaved] = useState(false)
 
   // ─── Phoenix sync connection ───────────────────────────────────────────────
-  const { getProfile, saveProfile } = usePhoenixSync()
+  const { getProfile, saveProfile, saveMenu, saveInventory } = usePhoenixSync()
 
   // Hydrate the form from the shared profile (overrides prop defaults).
   useEffect(() => {
@@ -406,10 +406,17 @@ export function SettingsPage(props: SettingsPageProps) {
       if (Array.isArray(restorePreview.menuProducts) && (mode === 'full' || mode === 'menu')) {
         const menu = restorePreview.menuProducts.map((p, i) => normalizeProduct(p, i))
         writeStorage(STORAGE_KEYS.MENU, menu, STORAGE_KEYS.MENU_LEGACY)
+        // Persist to the server too, so the imported menu survives sync / other devices.
+        if (typeof saveMenu === 'function' && menu.length > 0) {
+          saveMenu(menu)
+        }
       }
       if (Array.isArray(restorePreview.inventory) && (mode === 'full' || mode === 'inventory')) {
         const stock = restorePreview.inventory.map((it, i) => normalizeStockItem(it, i))
         writeStorage(STORAGE_KEYS.INVENTORY, stock, STORAGE_KEYS.INVENTORY_LEGACY)
+        if (typeof saveInventory === 'function' && stock.length > 0) {
+          saveInventory(stock)
+        }
       }
       if (Array.isArray(restorePreview.invoices) && (mode === 'full' || mode === 'invoices')) {
         writeStorage(STORAGE_KEYS.INVOICES, restorePreview.invoices, STORAGE_KEYS.INVOICES_LEGACY)
