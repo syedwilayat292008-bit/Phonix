@@ -429,33 +429,63 @@ export function InventoryPage({
       <div className="flex-1 space-y-6 overflow-y-auto p-8">
         {/* Metric Cards */}
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-          <div className="rounded-2xl border border-[#dce5e1] bg-white p-4 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-black uppercase tracking-wider text-[#738882]">Stock Items</span>
-              <span className="grid h-8 w-8 place-items-center rounded-xl bg-[#eef3f0] text-[#173b35]">
-                <Package size={16} />
-              </span>
-            </div>
-            <p className="mt-2 text-2xl font-black text-[#172624]">{totalStockItems}</p>
-            <p className="text-[9px] text-[#788e87]">Raw ingredients &amp; supplies</p>
-          </div>
+          {menuOnly ? (
+            <>
+              <div className="rounded-2xl border border-[#dce5e1] bg-white p-4 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#738882]">Dishes</span>
+                  <span className="grid h-8 w-8 place-items-center rounded-xl bg-[#eef3f0] text-[#173b35]">
+                    <UtensilsCrossed size={16} />
+                  </span>
+                </div>
+                <p className="mt-2 text-2xl font-black text-[#172624]">{regularDishes.length}</p>
+                <p className="text-[9px] text-[#788e87]">Menu dishes &amp; recipes</p>
+              </div>
 
-          <div className="rounded-2xl border border-[#dce5e1] bg-white p-4 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-black uppercase tracking-wider text-[#738882]">Inventory Value</span>
-              <span className="grid h-8 w-8 place-items-center rounded-xl bg-[#eafaf1] text-[#329062]">
-                <DollarSign size={16} />
-              </span>
-            </div>
-            <p className="mt-2 text-2xl font-black text-[#172624]">
-              {currency}{' '}
-              {totalInventoryValue.toLocaleString(undefined, {
-                minimumFractionDigits: 0,
-                maximumFractionDigits: 2,
-              })}
-            </p>
-            <p className="text-[9px] text-[#788e87]">Stock at par unit cost</p>
-          </div>
+              <div className="rounded-2xl border border-[#dce5e1] bg-white p-4 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#738882]">Menu Items</span>
+                  <span className="grid h-8 w-8 place-items-center rounded-xl bg-[#eafaf1] text-[#329062]">
+                    <Boxes size={16} />
+                  </span>
+                </div>
+                <p className="mt-2 text-2xl font-black text-[#172624]">
+                  {regularDishes.length + totalDealsCount + totalExtrasCount}
+                </p>
+                <p className="text-[9px] text-[#788e87]">Total menu offerings</p>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="rounded-2xl border border-[#dce5e1] bg-white p-4 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#738882]">Stock Items</span>
+                  <span className="grid h-8 w-8 place-items-center rounded-xl bg-[#eef3f0] text-[#173b35]">
+                    <Package size={16} />
+                  </span>
+                </div>
+                <p className="mt-2 text-2xl font-black text-[#172624]">{totalStockItems}</p>
+                <p className="text-[9px] text-[#788e87]">Raw ingredients &amp; supplies</p>
+              </div>
+
+              <div className="rounded-2xl border border-[#dce5e1] bg-white p-4 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#738882]">Inventory Value</span>
+                  <span className="grid h-8 w-8 place-items-center rounded-xl bg-[#eafaf1] text-[#329062]">
+                    <DollarSign size={16} />
+                  </span>
+                </div>
+                <p className="mt-2 text-2xl font-black text-[#172624]">
+                  {currency}{' '}
+                  {totalInventoryValue.toLocaleString(undefined, {
+                    minimumFractionDigits: 0,
+                    maximumFractionDigits: 2,
+                  })}
+                </p>
+                <p className="text-[9px] text-[#788e87]">Stock at par unit cost</p>
+              </div>
+            </>
+          )}
 
           <div className="rounded-2xl border border-[#dce5e1] bg-white p-4 shadow-sm">
             <div className="flex items-center justify-between">

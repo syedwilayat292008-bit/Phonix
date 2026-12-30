@@ -125,6 +125,15 @@ function parseItemTimestamp(item: Record<string, unknown>): number {
   return Date.now()
 }
 
+/** Local-timezone YYYY-MM-DD for a given instant (defaults to now). */
+function localYMD(ts: number = Date.now()): string {
+  const d = new Date(ts)
+  const year = d.getFullYear()
+  const month = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 function isSameDate(ts: number, targetYMD: string): boolean {
   const d = new Date(ts)
   const year = d.getFullYear()
@@ -515,7 +524,7 @@ export function ReportsPage({
   openingFloat: propOpeningFloat,
 }: ReportsPageProps) {
   const [range, setRange] = useState<'Today' | 'Yesterday' | 'This week'>('Today')
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [date, setDate] = useState(() => localYMD())
   const [activeTab, setActiveTab] = useState<'overview' | 'invoices' | 'expenses'>('overview')
 
   // Live unified state (hydrated lazily on mount — no effect, no render loop)
@@ -540,7 +549,7 @@ export function ReportsPage({
         [],
         propOrders,
         propExpenses,
-        new Date().toISOString().slice(0, 10)
+        localYMD()
       ).tickets
     } catch (e) {
       console.error('Failed to hydrate report tickets:', e)
@@ -558,7 +567,7 @@ export function ReportsPage({
         Array.isArray(suppList) ? suppList : [],
         propOrders,
         propExpenses,
-        new Date().toISOString().slice(0, 10)
+        localYMD()
       ).unifiedExpenses
     } catch (e) {
       console.error('Failed to hydrate report expenses:', e)

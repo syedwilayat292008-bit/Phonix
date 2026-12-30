@@ -945,6 +945,7 @@ async def create_expense(body: ExpenseModel):
         "id": eid, "title": b.get("title"), "description": b.get("description"),
         "amount": float(b.get("amount") or 0), "category": b.get("category"),
         "supplier": b.get("supplier"), "date": b.get("date"), "status": b.get("status") or "Pending",
+        "timestamp": ts,
     }
     await broadcast("expense:logged", expense_data)
     return {"status": "ok", "id": eid}
