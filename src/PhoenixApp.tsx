@@ -21,15 +21,18 @@ import {
   X
 } from 'lucide-react'
 import type {
+  AppMode,
   BusinessProfile,
   CartItem,
+  Invoice,
   KitchenOrder,
   Page,
   Product,
   StaffMember,
-  StockItem
+  StockItem,
 } from './lib/data'
-import { initialOrders, initialStock, products } from './lib/data'
+import { buildInvoiceNumber, initialOrders, initialStock, products } from './lib/data'
+import { STORAGE_KEYS, readStorage, writeStorage } from './lib/storage'
 import { ReceiptModal } from './components/UI'
 import { POSTerminal } from './pages/POS'
 import { KitchenPage } from './pages/Kitchen'
@@ -43,68 +46,8 @@ import { ShiftsPage } from './pages/Shifts'
 import { InvoicesPage } from './pages/Invoices'
 import { SettingsPage } from './pages/Settings'
 import { PaymentModal } from './components/PaymentModal'
+import { ModeSelector } from './components/ModeSelector'
 import { LoginPage } from './pages/Login'
-
-// ─── Unified Storage Keys & Types ─────────────────────────────────────────────
-
-export const STORAGE_KEYS = {
-  PROFILE: 'phoenix_profile',
-  PROFILE_LEGACY: 'phoenix-business-profile',
-  SETTINGS: 'phoenix_register_settings',
-  SETTINGS_LEGACY: 'phoenix-register-settings',
-  MENU: 'phoenix_menu_products',
-  MENU_LEGACY: 'phoenix-live-menu-products',
-  ORDERS: 'phoenix_orders',
-  ORDERS_LEGACY: 'phoenix-live-orders',
-  INVENTORY: 'phoenix_inventory',
-  INVENTORY_LEGACY: 'phoenix-live-stock',
-  INVOICES: 'phoenix_invoices',
-  STAFF: 'phoenix_staff',
-  STAFF_LEGACY: 'phoenix-live-staff',
-  TABLES: 'phoenix_tables',
-  TABLES_LEGACY: 'phoenix-live-tables',
-  SHIFT_OPEN: 'phoenix_shift_open',
-  SHIFT_OPEN_LEGACY: 'phoenix-shift-open',
-  SHIFT_HISTORY: 'phoenix_shift_history',
-  SHIFT_HISTORY_LEGACY: 'phoenix-shift-history',
-  ACTIVE_SESSION: 'phoenix_active_session',
-  ACTIVE_SESSION_LEGACY: 'phoenix-active-session',
-  NOTIFICATIONS: 'phoenix_read_notifications',
-  NOTIFICATIONS_LEGACY: 'phoenix-read-notifications',
-  RECIPES: 'phoenix_recipe_mappings',
-} as const
-
-export interface Invoice {
-  id: string
-  orderId: string
-  invoiceNumber: string
-  createdAt: number
-  date: string
-  time: string
-  table: string
-  source: string
-  cashier: string
-  customerName?: string
-  customerPhone?: string
-  subtotal: number
-  taxRate: number
-  taxAmount: number
-  discountRate: number
-  discountAmount: number
-  total: number
-  amountTendered?: number
-  changeAmount?: number
-  paymentMethod: string
-  status: 'Paid' | 'Refunded' | 'Cancelled'
-  items: Array<{
-    productId: number
-    name: string
-    qty: number
-    unitPrice: number
-    totalPrice: number
-    notes?: string
-  }>
-}
 
 type NavItem = { id: Page; label: string; icon: LucideIcon }
 
@@ -139,11 +82,9 @@ interface RegisterSettings {
 
 interface ActiveSession {
   loggedIn: boolean
-  staffId: number
+  staffId: number | string
   timestamp: number
 }
-
-// ─── Constants ────────────────────────────────────────────────────────────────
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'pos',       label: 'POS Terminal',         icon: LayoutGrid    },
@@ -170,7 +111,7 @@ const DEFAULT_SETTINGS: RegisterSettings = {
 
 const DEFAULT_STAFF: StaffMember = {
   id:          1,
-  name:        'Nora Reed',
+  name:        'Admin',
   role:        'Admin',
   pin:         '1234',
   active:      true,
@@ -179,44 +120,6 @@ const DEFAULT_STAFF: StaffMember = {
 }
 
 const SESSION_TIMEOUT = 8 * 60 * 60 * 1000 // 8 hours
-
-// ─── Dual Storage Helpers with Loop Prevention ────────────────────────────────
-
-function readStorage<T>(primaryKey: string, fallback: T, secondaryKey?: string): T {
-  try {
-    const rawPrimary = localStorage.getItem(primaryKey)
-    if (rawPrimary !== null && rawPrimary !== 'undefined') {
-      return JSON.parse(rawPrimary) as T
-    }
-    if (secondaryKey) {
-      const rawSecondary = localStorage.getItem(secondaryKey)
-      if (rawSecondary !== null && rawSecondary !== 'undefined') {
-        return JSON.parse(rawSecondary) as T
-      }
-    }
-    return fallback
-  } catch {
-    return fallback
-  }
-}
-
-function writeStorage<T>(primaryKey: string, value: T, secondaryKey?: string): boolean {
-  try {
-    const serialized = JSON.stringify(value)
-    const existing = localStorage.getItem(primaryKey)
-    if (existing === serialized) {
-      return false
-    }
-    localStorage.setItem(primaryKey, serialized)
-    if (secondaryKey) {
-      localStorage.setItem(secondaryKey, serialized)
-    }
-    window.dispatchEvent(new CustomEvent('phoenix:database-updated', { detail: { key: primaryKey } }))
-    return true
-  } catch {
-    return false
-  }
-}
 
 // ─── Notification Factory ─────────────────────────────────────────────────────
 
@@ -314,10 +217,33 @@ export default function PhoenixApp() {
     return true
   })
 
-  const [activeStaffId, setActiveStaffId] = useState<number>(() => {
+  const [activeStaffId, setActiveStaffId] = useState<number | string>(() => {
     const session = readStorage<ActiveSession | null>(STORAGE_KEYS.ACTIVE_SESSION, null, STORAGE_KEYS.ACTIVE_SESSION_LEGACY)
     return session?.staffId ?? (staff[0]?.id ?? 1)
   })
+
+  // ── App Mode (simple | default) — chosen on first open, persisted ───────────
+  const [appMode, setAppMode] = useState<AppMode | null>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.APP_MODE)
+      if (raw === 'simple' || raw === 'default') return raw as AppMode
+    } catch {
+      /* ignore */
+    }
+    return null
+  })
+
+  const applyAppMode = useCallback((mode: AppMode) => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.APP_MODE, mode)
+    } catch {
+      /* ignore */
+    }
+    setAppMode(mode)
+  }, [])
+
+  // Simple mode restricts navigation to: POS, Menu, Invoices, Reports, Expenses
+  const isSimpleMode = appMode === 'simple'
 
   // ── Session State (Not Persisted) ───────────────────────────────────────────
 
@@ -325,6 +251,18 @@ export default function PhoenixApp() {
   const [cart,               setCart]               = useState<CartItem[]>([])
   const [tax,                setTax]                = useState(settings.defaultTax)
   const [discount,           setDiscount]           = useState(settings.defaultDiscount)
+  const [prevDefaultTax,     setPrevDefaultTax]     = useState(settings.defaultTax)
+  const [prevDefaultDiscount, setPrevDefaultDiscount] = useState(settings.defaultDiscount)
+  // Adjust local tax/discount when the stored default changes (render-time reset,
+  // avoids a setState-in-effect cascade).
+  if (settings.defaultTax !== prevDefaultTax) {
+    setPrevDefaultTax(settings.defaultTax)
+    setTax(settings.defaultTax)
+  }
+  if (settings.defaultDiscount !== prevDefaultDiscount) {
+    setPrevDefaultDiscount(settings.defaultDiscount)
+    setDiscount(settings.defaultDiscount)
+  }
   const [posTable,           setPosTable]           = useState('Pickup')
   const [posGuests,          setPosGuests]          = useState(1)
   const [toast,              setToast]              = useState('')
@@ -337,7 +275,7 @@ export default function PhoenixApp() {
   const [draftSettings,      setDraftSettings]      = useState<RegisterSettings>(settings)
 
   const toastTimer   = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const lastActivity = useRef<number>(Date.now())
+  const lastActivity = useRef<number>(0)
 
   // ── Derived Values ──────────────────────────────────────────────────────────
 
@@ -346,19 +284,24 @@ export default function PhoenixApp() {
     [staff, activeStaffId]
   )
 
-  const visibleNavItems = useMemo(
-    () => NAV_ITEMS.filter(item => activeStaff.permissions.includes(item.id)),
-    [activeStaff]
-  )
+  const visibleNavItems = useMemo(() => {
+    const items = NAV_ITEMS.filter(item => activeStaff.permissions.includes(item.id))
+    if (!isSimpleMode) return items
+    // Simple mode: POS, Menu (inventory→menu-only), Invoices, Reports, Expenses,
+    // plus a light Company page (profile/logo only — backup & printers hidden).
+    return items.filter(item =>
+      ['pos', 'inventory', 'invoices', 'reports', 'expenses', 'settings'].includes(item.id)
+    )
+  }, [activeStaff, isSimpleMode])
 
-  const tableOptions = useMemo<string[]>(() => {
+  const tableOptions: string[] = (() => {
     const saved = readStorage<Array<{ name: string }>>(STORAGE_KEYS.TABLES, [], STORAGE_KEYS.TABLES_LEGACY)
     const customNames = saved.map(t => t.name).filter(Boolean)
     if (customNames.length === 0) {
       return ['T-1', 'T-2', 'T-3', 'T-4', 'T-5', 'T-6', 'T-7', 'T-8', 'Pickup', 'Delivery']
     }
     return [...customNames, 'Pickup', 'Delivery']
-  }, [])
+  })()
 
   const subtotal = useMemo(() => cart.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 1), 0), [cart])
   
@@ -368,11 +311,14 @@ export default function PhoenixApp() {
   }, [cart.length, subtotal, tax, discount])
 
   const notifications = useMemo(
-    () => buildNotifications(stock, orders, settings).map(n => ({
-      ...n,
-      read: readNotificationIds.has(n.id),
-    })),
-    [stock, orders, settings, readNotificationIds]
+    () =>
+      buildNotifications(stock, orders, settings)
+        .filter(n => !(isSimpleMode && n.type === 'stock'))
+        .map(n => ({
+          ...n,
+          read: readNotificationIds.has(n.id),
+        })),
+    [stock, orders, settings, readNotificationIds, isSimpleMode]
   )
 
   const unreadCount = notifications.filter(n => !n.read).length
@@ -409,9 +355,6 @@ export default function PhoenixApp() {
       timestamp: Date.now(),
     }, STORAGE_KEYS.ACTIVE_SESSION_LEGACY)
   }, [loggedIn, activeStaffId])
-
-  useEffect(() => setTax(settings.defaultTax),           [settings.defaultTax])
-  useEffect(() => setDiscount(settings.defaultDiscount), [settings.defaultDiscount])
 
   // ── Multi-Tab / LAN Storage Sync (Loop Protected) ───────────────────────────
 
@@ -473,6 +416,7 @@ export default function PhoenixApp() {
   useEffect(() => {
     if (!loggedIn) return
 
+    lastActivity.current = Date.now()
     const trackActivity = () => { lastActivity.current = Date.now() }
 
     const checkTimeout = setInterval(() => {
@@ -546,7 +490,7 @@ export default function PhoenixApp() {
     })
   }, [])
 
-  const updateQty = useCallback((id: number, delta: number) => {
+  const updateQty = useCallback((id: number | string, delta: number) => {
     setCart(cur =>
       cur
         .map(i => i.id === id ? { ...i, qty: i.qty + delta } : i)
@@ -563,7 +507,7 @@ export default function PhoenixApp() {
 
   const transferToKitchen = useCallback(() => {
     if (!cart.length) return notify('Add at least one item to the order')
-    if (!shiftOpen)   return notify('Open the register shift before placing an order')
+    if (!shiftOpen && !isSimpleMode) return notify('Open the register shift before placing an order')
 
     const maxId = orders.reduce((max, o) => {
       const num = Number(o.id.replace(/\D/g, ''))
@@ -576,27 +520,38 @@ export default function PhoenixApp() {
     // Automatically detect source from POS table/type selection
     const orderSource = posTable === 'Delivery' ? 'Delivery' : (posTable === 'Pickup' ? 'Takeaway' : 'Dine in')
 
+    const now = Date.now()
     const newOrder: KitchenOrder = {
       id:            `K-${maxId + 1}`,
       table:         posTable,
       source:        orderSource,
-      placed:        new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      createdAt:     Date.now(),
+      serviceType:   orderSource,
+      placed:        new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      createdAt:     now,
+      timestamp:     now,
       elapsed:       0,
       status:        'Queued',
       subtotal,
       taxRate:       tax,
       taxAmount,
+      tax,
       discountRate:  discount,
       discountAmount,
+      discount,
       total:         grandTotal,
       paymentStatus: 'Unpaid',
       cashier:       activeStaff.name,
+      server:        activeStaff.name,
       items: cart.map(i => ({
         productId: i.baseProductId ?? i.id,
         name:      i.name,
         qty:       i.qty,
         unitPrice: i.price,
+        note:      i.note,
+        station:   i.station,
+        variantName: i.variantName,
+        category:  i.category,
+        completed: false,
       })),
     }
 
@@ -607,9 +562,11 @@ export default function PhoenixApp() {
         cart.forEach(cartItem => {
           if (!cartItem.recipe) return
           cartItem.recipe.forEach(ingredient => {
+            const ingredientId = ingredient.stockId ?? ingredient.ingredientId
             if (
-              ingredient.stockId === stockItem.id ||
-              (ingredient.stockName && ingredient.stockName.trim().toLowerCase() === stockItem.name.trim().toLowerCase())
+              ingredientId === stockItem.id ||
+              (ingredient.stockName && ingredient.stockName.trim().toLowerCase() === stockItem.name.trim().toLowerCase()) ||
+              (ingredient.name && ingredient.name.trim().toLowerCase() === stockItem.name.trim().toLowerCase())
             ) {
               used += (ingredient.quantity || 0) * (cartItem.qty || 1)
             }
@@ -624,7 +581,7 @@ export default function PhoenixApp() {
     setOrders(cur => [newOrder, ...cur])
     clearCart()
     notify(`${newOrder.id} dispatched to kitchen (${orderSource})`)
-  }, [cart, shiftOpen, orders, subtotal, tax, discount, grandTotal, posTable, activeStaff.name, clearCart, notify])
+  }, [cart, shiftOpen, orders, subtotal, tax, discount, grandTotal, posTable, activeStaff.name, clearCart, notify, isSimpleMode])
 
   // Shift Management
   const handleShiftToggle = useCallback((open: boolean, float = 0, closingCash?: number, notes?: string) => {
@@ -665,10 +622,9 @@ export default function PhoenixApp() {
     // 1. Update live order queue
     setOrders(cur => cur.map(o => o.id === completedOrder.id ? completedOrder : o))
 
-    // 2. Automatically record sequential invoice
-    const savedInvoices = readStorage<Invoice[]>(STORAGE_KEYS.INVOICES, [])
-    const seqNumber = savedInvoices.length + 1001
-    const invoiceNum = `INV-${new Date().getFullYear().toString().slice(-2)}${String(seqNumber).padStart(4, '0')}`
+    // 2. Automatically record sequential invoice (max+1, never reuses numbers)
+    const savedInvoices = readStorage<Invoice[]>(STORAGE_KEYS.INVOICES, [], STORAGE_KEYS.INVOICES_LEGACY)
+    const invoiceNum = buildInvoiceNumber(savedInvoices)
 
     const newInvoice: Invoice = {
       id:             invoiceNum,
@@ -695,12 +651,17 @@ export default function PhoenixApp() {
         productId:  item.productId,
         name:       item.name,
         qty:        item.qty,
-        unitPrice:  item.unitPrice,
-        totalPrice: item.unitPrice * item.qty,
+        unitPrice:  item.unitPrice ?? 0,
+        totalPrice: (item.unitPrice ?? 0) * item.qty,
+        note:       item.note,
       })),
     }
 
-    writeStorage(STORAGE_KEYS.INVOICES, [newInvoice, ...savedInvoices.filter(i => i.orderId !== completedOrder.id)])
+    writeStorage(
+      STORAGE_KEYS.INVOICES,
+      [newInvoice, ...savedInvoices.filter(i => i.orderId !== completedOrder.id)],
+      STORAGE_KEYS.INVOICES_LEGACY
+    )
 
     // 3. Update product sales counts
     setMenuProducts(cur =>
@@ -755,6 +716,10 @@ export default function PhoenixApp() {
     setBusiness(null)
   }, [])
 
+  // ── Gate 0: First-open Mode Selection ──────────────────────────────────────
+
+  if (!appMode) return <ModeSelector onSelect={applyAppMode} />
+
   // ── Gate 1: Onboarding ──────────────────────────────────────────────────────
 
   if (!business) return <Onboarding onComplete={completeOnboarding} />
@@ -787,13 +752,13 @@ export default function PhoenixApp() {
     pos:       { title: 'Point of Sale',               eyebrow: `${todayLabel}  •  ${shiftOpen ? 'Shift open' : 'Shift closed'}` },
     tables:    { title: 'Table Management',             eyebrow: `${todayLabel}  •  Live floor plan` },
     kitchen:   { title: 'Kitchen Display',              eyebrow: 'Live order workflow' },
-    inventory: { title: 'Inventory & Menu',             eyebrow: 'Smart stock mapping enabled' },
+    inventory: { title: isSimpleMode ? 'Menu' : 'Inventory & Menu', eyebrow: isSimpleMode ? 'Dishes, deals & extras' : 'Smart stock mapping enabled' },
     invoices:  { title: 'Invoice Records',              eyebrow: `${todayLabel}  •  Receipt archive & reprints` },
     reports:   { title: 'Daily Reports',                eyebrow: `${todayLabel}  •  Paid transactions` },
     expenses:  { title: 'Expenses & Suppliers',         eyebrow: 'Purchasing & operations' },
     staff:     { title: 'Staff & Access',               eyebrow: 'Role-based workspace permissions' },
     shifts:    { title: 'Shift Management',             eyebrow: `${shiftOpen ? 'Live register' : 'Register closed'}  •  Cash reconciliation` },
-    settings:  { title: 'Company & Backup Settings',     eyebrow: 'Restaurant profile, receipt branding & JSON data backup' },
+    settings:  { title: isSimpleMode ? 'Company' : 'Company & Backup Settings',     eyebrow: isSimpleMode ? 'Business identity & invoice logo' : 'Restaurant profile, receipt branding & JSON data backup' },
   }
 
   // ── Router ──────────────────────────────────────────────────────────────────
@@ -817,6 +782,10 @@ export default function PhoenixApp() {
             onGuests={setPosGuests}
             onAdd={addProduct}
             onQty={updateQty}
+            onUpdateCartItem={(id, updater) =>
+              setCart((cur) => cur.map((item) => (item.id === id ? updater(item) : item)))
+            }
+            onSetCart={setCart}
             onTax={setTax}
             onDiscount={setDiscount}
             onTransfer={transferToKitchen}
@@ -847,6 +816,7 @@ export default function PhoenixApp() {
             menuProducts={menuProducts}
             setMenuProducts={setMenuProducts}
             notify={notify}
+            menuOnly={isSimpleMode}
           />
         )
       case 'invoices':
@@ -868,7 +838,7 @@ export default function PhoenixApp() {
           />
         )
       case 'expenses':
-        return <ExpensesPage notify={notify} />
+        return <ExpensesPage notify={notify} hideSuppliers={isSimpleMode} />
       case 'staff':
         return (
           <StaffPage
@@ -898,6 +868,7 @@ export default function PhoenixApp() {
             menuProducts={menuProducts}
             setMenuProducts={setMenuProducts}
             notify={notify}
+            simpleProfileOnly={isSimpleMode}
           />
         )
     }
@@ -958,7 +929,8 @@ export default function PhoenixApp() {
           })}
         </nav>
 
-        {/* Shift status card */}
+        {/* Shift status card (hidden in simple mode — no shift module) */}
+        {!isSimpleMode && (
         <div className="m-3 rounded-2xl border border-white/8 bg-white/5 p-4">
           <div className="mb-3 flex items-center gap-2">
             <span className={`h-2.5 w-2.5 rounded-full ${shiftOpen ? 'bg-[#6bd29d]' : 'bg-[#ed755e]'}`} />
@@ -969,10 +941,12 @@ export default function PhoenixApp() {
             {activeStaff.role} mode · {activeStaff.permissions.length} pages
           </p>
         </div>
+        )}
       </aside>
 
       {/* ── Main Shell ──────────────────────────────────────────────────────── */}
-      <div className="min-h-screen lg:ml-[232px]">
+      {/* Main content — bottom padding on mobile clears the fixed bottom nav */}
+      <div className="min-h-screen pb-24 lg:ml-[232px] lg:pb-0">
 
         {/* Header */}
         <header className="sticky top-0 z-30 flex h-[84px] items-center justify-between border-b border-[#dfe6e2] bg-[#f3f6f4]/92 px-4 backdrop-blur-xl sm:px-7">
@@ -987,7 +961,8 @@ export default function PhoenixApp() {
 
           <div className="flex items-center gap-2 sm:gap-3">
 
-            {/* Shift Pill */}
+            {/* Shift Pill (hidden in simple mode — no shift module) */}
+            {!isSimpleMode && (
             <button
               type="button"
               onClick={() =>
@@ -1005,6 +980,7 @@ export default function PhoenixApp() {
               {shiftOpen ? 'Shift open' : 'Shift closed'}
               <span className="font-medium opacity-55">Manage</span>
             </button>
+            )}
 
             {/* Notifications */}
             <div className="relative" data-dropdown>
@@ -1083,7 +1059,14 @@ export default function PhoenixApp() {
 
               {profileOpen && (
                 <div className="absolute right-0 top-12 w-52 rounded-xl border border-[#dfe6e2] bg-white p-2 text-xs shadow-xl">
-                  {activeStaff.permissions.includes('staff') && (
+                  <button
+                    type="button"
+                    onClick={() => { setProfileOpen(false); applyAppMode(isSimpleMode ? 'default' : 'simple') }}
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-[#f3f6f4]"
+                  >
+                    <LayoutGrid size={12} /> Switch to {isSimpleMode ? 'Default' : 'Simple'} Mode
+                  </button>
+                  {activeStaff.permissions.includes('staff') && !isSimpleMode && (
                     <button
                       type="button"
                       onClick={() => { setProfileOpen(false); setPage('staff') }}

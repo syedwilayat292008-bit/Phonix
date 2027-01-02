@@ -23,6 +23,7 @@ import {
 import { Field, StatCard } from '../components/UI'
 import type { KitchenOrder } from '../lib/data'
 import { money } from '../lib/data'
+import { usePhoenixSync } from '../lib/sync'
 
 export type TableStatus = 'Available' | 'Occupied' | 'Reserved' | 'Cleaning'
 export type Floor = 'Main Hall' | 'Patio' | 'Upper Floor'
@@ -112,6 +113,30 @@ interface TablesPageProps {
 }
 
 export function TablesPage({ notify, onOpenPOS, staffName, orders }: TablesPageProps) {
+  // ─── Phoenix sync connection ───────────────────────────────────────────────
+  const { getOrders, subscribe } = usePhoenixSync()
+  const [syncOrders, setSyncOrders] = useState<KitchenOrder[]>([])
+
+  // Keep active dine-in orders in sync with the shared database.
+  useEffect(() => {
+    const refresh = () => {
+      getOrders().then(setSyncOrders)
+    }
+    const unsub = subscribe('order:created', refresh)
+    const unsubPay = subscribe('payment:settled', refresh)
+    refresh()
+    return () => {
+      unsub()
+      unsubPay()
+    }
+  }, [subscribe, getOrders])
+
+  // Prop orders take precedence; sync orders fill gaps (empty on mount → no change).
+  const mergedOrders = useMemo(() => {
+    const ids = new Set(orders.map(o => o.id))
+    return [...orders, ...syncOrders.filter(o => !ids.has(o.id))]
+  }, [orders, syncOrders])
+
   const [tables, setTables] = useState<RestaurantTable[]>(() => {
     try {
       const saved = localStorage.getItem('phoenix-live-tables')
@@ -137,6 +162,12 @@ export function TablesPage({ notify, onOpenPOS, staffName, orders }: TablesPageP
   const [selectedTable, setSelectedTable] = useState<RestaurantTable | null>(null)
   const [showAddModal, setShowAddModal] = useState(false)
   const [showReservationModal, setShowReservationModal] = useState(false)
+  // Live clock for occupied-table elapsed display (pure, ticking)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [])
 
   // Persist floor & reservation updates
   useEffect(() => {
@@ -151,17 +182,17 @@ export function TablesPage({ notify, onOpenPOS, staffName, orders }: TablesPageP
   const synchronizedTables = useMemo(() => {
     return tables.map(table => {
       // Find latest unpaid active order matching this table
-      const activeOrder = [...orders].reverse().find(
+      const activeOrder = [...mergedOrders].reverse().find(
         o => o.table === table.name && o.paymentStatus !== 'Paid'
       )
 
       if (activeOrder && table.status !== 'Cleaning') {
-        const orderTime = new Date(activeOrder.timestamp).getTime()
-        const elapsedMins = Math.max(1, Math.floor((Date.now() - orderTime) / 60000))
+        const orderTime = new Date(activeOrder.timestamp ?? activeOrder.createdAt).getTime()
+        const elapsedMins = Math.max(1, Math.floor((now - orderTime) / 60000))
         return {
           ...table,
           status: 'Occupied' as TableStatus,
-          guests: table.guests || activeOrder.items.reduce((s, i) => s + i.quantity, 1),
+          guests: table.guests || activeOrder.items.reduce((s, i) => s + (i.qty || 1), 1),
           server: activeOrder.server || table.server || staffName,
           orderTotal: activeOrder.total,
           orderId: activeOrder.id,
@@ -170,7 +201,7 @@ export function TablesPage({ notify, onOpenPOS, staffName, orders }: TablesPageP
       }
       return table
     })
-  }, [tables, orders, staffName])
+  }, [tables, mergedOrders, staffName, now])
 
   // Filtered tables for view
   const visibleTables = useMemo(() => {
@@ -624,7 +655,7 @@ export function TablesPage({ notify, onOpenPOS, staffName, orders }: TablesPageP
       {selectedTable && (
         <TableDetailsDrawer
           table={selectedTable}
-          order={[...orders].reverse().find(o => o.table === selectedTable.name && o.paymentStatus !== 'Paid')}
+          order={[...mergedOrders].reverse().find(o => o.table === selectedTable.name && o.paymentStatus !== 'Paid')}
           onClose={() => setSelectedTable(null)}
           onSeat={handleSeatTable}
           onUpdate={handleUpdateTable}

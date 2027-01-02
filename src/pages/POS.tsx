@@ -1,7 +1,6 @@
-import React, { useMemo, useState, useEffect } from 'react'
+import React, { useMemo, useState, useEffect, useCallback } from 'react'
 import {
   ArrowUpRight,
-  Check,
   ChefHat,
   ChevronDown,
   Clock3,
@@ -28,8 +27,10 @@ import {
   User,
   MapPin,
 } from 'lucide-react'
-import type { CartItem, KitchenOrder, Product } from '../lib/data'
-import { money } from '../lib/data'
+import type { CartItem, KitchenOrder, MenuVariant, Product, RecipeIngredient } from '../lib/data'
+import { money, normalizeProduct } from '../lib/data'
+import { STORAGE_KEYS, readStorage } from '../lib/storage'
+import { usePhoenixSync } from '../lib/sync'
 import { MenuIcon } from '../components/MenuIcon'
 import {
   printThermalKOT,
@@ -40,7 +41,7 @@ import {
 
 // ─── Dynamic Price Resolution Helpers ─────────────────────────────────────────
 
-export function getVariantPrice(baseProduct: Product | any, variant: any): number {
+function getVariantPrice(baseProduct: Product, variant: MenuVariant): number {
   if (!variant) return baseProduct?.price ?? baseProduct?.basePrice ?? 0
 
   if (typeof variant.price === 'number' && variant.price > 0) {
@@ -61,14 +62,14 @@ export function getVariantPrice(baseProduct: Product | any, variant: any): numbe
   return base
 }
 
-export function getProductCardPrice(product: Product | any): { text: string; amount: number; isFrom: boolean } {
+function getProductCardPrice(product: Product): { text: string; amount: number; isFrom: boolean } {
   if (!product) return { text: money(0), amount: 0, isFrom: false }
 
   const base = typeof product.price === 'number' ? product.price : (product.basePrice ?? 0)
 
   if (product.variants && product.variants.length > 0) {
     const prices = product.variants
-      .map((v: any) => getVariantPrice(product, v))
+      .map((v: MenuVariant) => getVariantPrice(product, v))
       .filter((p: number) => p > 0)
 
     if (prices.length > 0) {
@@ -91,6 +92,14 @@ export function getProductCardPrice(product: Product | any): { text: string; amo
   }
 }
 
+/** Flavor options for a deal come from the product's own data — never hardcoded. */
+function dealFlavorOptions(product: Product | null | undefined): string[] {
+  if (!product) return []
+  const fromDealItems = (product.dealItems ?? []).filter(Boolean)
+  if (fromDealItems.length > 0) return fromDealItems
+  return (product.variants ?? []).map(v => v.name).filter(Boolean)
+}
+
 // ─── Component Props ──────────────────────────────────────────────────────────
 
 type Props = {
@@ -106,8 +115,10 @@ type Props = {
   guests?: number
   onTable?: (table: string) => void
   onGuests?: (guests: number) => void
-  onAdd?: (p: any) => void
-  onQty?: (id: number, n: number) => void
+  onAdd?: (p: Product) => void
+  onQty?: (id: number | string, n: number) => void
+  onUpdateCartItem?: (id: number | string, updater: (item: CartItem) => CartItem) => void
+  onSetCart?: (items: CartItem[]) => void
   onTax?: (n: number) => void
   onDiscount?: (n: number) => void
   onTransfer?: () => void
@@ -132,35 +143,42 @@ export function POSTerminal({
   onGuests = () => {},
   onAdd = () => {},
   onQty = () => {},
+  onUpdateCartItem = () => {},
+  onSetCart = () => {},
   onTax = () => {},
   onDiscount = () => {},
   onTransfer = () => {},
   onReceipt = () => {},
   notify = (msg: string) => console.log(msg),
 }: Props) {
-  const [internalProducts, setInternalProducts] = useState<any[]>(initialMenuProducts)
+  const [internalProducts, setInternalProducts] = useState<Product[]>(initialMenuProducts)
   const [internalTables, setInternalTables] = useState<string[]>([])
   const [businessProfile, setBusinessProfile] = useState<PrintBusinessProfile>({
-    name: 'Cheese Bar Peshawar',
-    tagline: 'Authentic Stuffed Crust & Burgers',
-    address: 'Arbab Complex, Warsak Road Peshawar',
-    phone: '091-3092236 / 0370-9140408',
-    taxNumber: 'NTN-8942103-9',
-    currency: 'Rs.',
+    name: '',
+    tagline: '',
+    address: '',
+    phone: '',
+    taxNumber: '',
+    currency: 'PKR',
+    logoUrl: '',
   })
   const [paperSize, setPaperSize] = useState<ThermalPaperSize>('80mm')
+  const [takeawayToken, setTakeawayToken] = useState<number>(() => Math.floor(10 + Math.random() * 89))
 
   const [category, setCategory] = useState('All menu')
   const [search, setSearch] = useState('')
   const [orderMenu, setOrderMenu] = useState(false)
   const [showRecent, setShowRecent] = useState(false)
+  // Mobile view toggle: show the catalog by default; switch to the cart
+  // when the cashier wants to review/checkout. Desktop shows both side-by-side.
+  const [mobileView, setMobileView] = useState<'catalog' | 'cart'>('catalog')
   const [showBills, setShowBills] = useState(false)
   const [isPrinting, setIsPrinting] = useState(false)
 
   // Selection Modals & Notes
-  const [variantProduct, setVariantProduct] = useState<any | null>(null)
-  const [dealModalProduct, setDealModalProduct] = useState<any | null>(null)
-  const [dealSelectedFlavor, setDealSelectedFlavor] = useState('Chicken Tikka')
+  const [variantProduct, setVariantProduct] = useState<Product | null>(null)
+  const [dealModalProduct, setDealModalProduct] = useState<Product | null>(null)
+  const [dealSelectedFlavor, setDealSelectedFlavor] = useState('')
   const [editingNoteItem, setEditingNoteItem] = useState<CartItem | null>(null)
   const [itemNoteText, setItemNoteText] = useState('')
 
@@ -170,48 +188,38 @@ export function POSTerminal({
 
   // ── Dynamic Storage Hydration ───────────────────────────────────────────────
 
-  const loadStoredData = () => {
-    // 1. Business Profile
-    try {
-      const storedProfile =
-        localStorage.getItem('phoenix_profile') ||
-        localStorage.getItem('phoenix_business_profile')
-      if (storedProfile) {
-        const parsed = JSON.parse(storedProfile)
-        setBusinessProfile({
-          name: parsed.name || 'Cheese Bar Peshawar',
-          tagline: parsed.tagline || parsed.branch || 'Fast Food & Pizza',
-          address: parsed.address || 'Arbab Complex, Warsak Road Peshawar',
-          phone: parsed.phone || '091-3092236',
-          taxNumber: parsed.taxNumber || parsed.ntn || '',
-          currency: parsed.currency || 'Rs.',
-          receiptFooterMessage: parsed.receiptFooterMessage || 'Thank you for dining with us!',
-        })
-      }
-    } catch (e) {
-      console.error('Error reading business profile:', e)
+  const loadStoredData = useCallback(() => {
+    // 1. Business Profile (canonical key first, legacy key for old installs)
+    const storedProfile = readStorage<Record<string, unknown> | null>(
+      STORAGE_KEYS.PROFILE,
+      null,
+      STORAGE_KEYS.PROFILE_LEGACY
+    )
+    if (storedProfile) {
+      const parsed = storedProfile
+      setBusinessProfile({
+        name: String(parsed.companyName || parsed.name || ''),
+        tagline: String(parsed.tagline || parsed.restaurantType || ''),
+        address: String(parsed.address || ''),
+        phone: String(parsed.phone || ''),
+        taxNumber: String(parsed.taxNumber || parsed.ntn || ''),
+        currency: String(parsed.currency || 'PKR'),
+        receiptFooterMessage: String(parsed.receiptFooter || ''),
+        logoUrl: String(parsed.logo || ''),
+      })
     }
 
     // 2. Menu Products
     try {
       const storedMenu =
-        localStorage.getItem('phoenix_menu_products') ||
+        localStorage.getItem(STORAGE_KEYS.MENU) ||
         localStorage.getItem('phoenix_menu') ||
-        localStorage.getItem('phoenix-live-menu-products')
+        localStorage.getItem(STORAGE_KEYS.MENU_LEGACY)
 
       if (storedMenu) {
-        const parsedMenu = JSON.parse(storedMenu)
+        const parsedMenu: unknown = JSON.parse(storedMenu)
         if (Array.isArray(parsedMenu) && parsedMenu.length > 0) {
-          setInternalProducts(
-            parsedMenu.map((p: any, idx: number) => ({
-              ...p,
-              id: p.id ?? idx + 1,
-              price: Number(p.price ?? p.basePrice ?? 0),
-              basePrice: Number(p.basePrice ?? p.price ?? 0),
-              dealItems: Array.isArray(p.dealItems) ? p.dealItems : [],
-              variants: Array.isArray(p.variants) ? p.variants : [],
-            }))
-          )
+          setInternalProducts(parsedMenu.map((p, idx) => normalizeProduct(p, idx)))
         }
       } else if (initialMenuProducts && initialMenuProducts.length > 0) {
         setInternalProducts(initialMenuProducts)
@@ -222,34 +230,56 @@ export function POSTerminal({
 
     // 3. Floor Plan / Tables
     try {
-      const storedTables =
-        localStorage.getItem('phoenix_tables') ||
-        localStorage.getItem('phoenix-live-tables')
+      const storedTables = readStorage<unknown[] | null>(
+        STORAGE_KEYS.TABLES,
+        null,
+        STORAGE_KEYS.TABLES_LEGACY
+      )
+      if (storedTables && storedTables.length > 0) {
+        const tableNames = storedTables
+          .map(t => (typeof t === 'string' ? t.trim() : String((t as { name?: string })?.name || '').trim()))
+          .filter(name => name && name.length > 0)
 
-      if (storedTables) {
-        const parsedTables = JSON.parse(storedTables)
-        if (Array.isArray(parsedTables) && parsedTables.length > 0) {
-          const tableNames = parsedTables
-            .map((t: any) => (typeof t === 'string' ? t.trim() : (t?.name || '').trim()))
-            .filter((name: string) => name && name.length > 0)
-
-          if (tableNames.length > 0) {
-            setInternalTables(tableNames)
-          }
+        if (tableNames.length > 0) {
+          setInternalTables(tableNames)
         }
       }
     } catch (e) {
       console.error('Error loading dynamic tables:', e)
     }
-  }
+  }, [initialMenuProducts])
 
-  useEffect(() => {
+  // Hydrate menu products on mount / when upstream products change. Render-phase
+  // state adjustment (tracked via state, not a ref) to avoid both
+  // setState-in-effect and refs-during-render.
+  const [hydratedProducts, setHydratedProducts] = useState<typeof initialMenuProducts | null>(null)
+  if (hydratedProducts !== initialMenuProducts) {
+    setHydratedProducts(initialMenuProducts)
     if (initialMenuProducts && initialMenuProducts.length > 0) {
       setInternalProducts(initialMenuProducts)
     } else {
       loadStoredData()
     }
-  }, [initialMenuProducts])
+  }
+
+  // ─── Phoenix sync connection ───────────────────────────────────────────────
+  const { getMenu, subscribe } = usePhoenixSync()
+
+  // Hydrate / refresh the catalog from the shared menu database.
+  const syncMenu = useCallback(() => {
+    getMenu().then((items) => {
+      if (items && items.length > 0) {
+        setInternalProducts(items.map((p, idx) => normalizeProduct(p, idx)))
+      }
+    })
+  }, [getMenu])
+
+  useEffect(() => {
+    syncMenu()
+    // Reload the catalog when stock changes propagate via the sync layer.
+    const unsub = subscribe('stock:updated', syncMenu)
+    return unsub
+  }, [syncMenu, subscribe])
 
   useEffect(() => {
     const handleSync = () => loadStoredData()
@@ -259,7 +289,7 @@ export function POSTerminal({
       window.removeEventListener('storage', handleSync)
       window.removeEventListener('phoenix:database-updated', handleSync)
     }
-  }, [])
+  }, [loadStoredData])
 
   // ── Sanitized Clean Tables ──────────────────────────────────────────────────
 
@@ -272,7 +302,7 @@ export function POSTerminal({
         : ['Table 1', 'Table 2', 'Table 3', 'Table 4', 'Table 5', 'Table 6', 'Pickup', 'Delivery']
 
     const cleaned = source
-      .map((t: any) => (typeof t === 'string' ? t.trim() : (t?.name || '').trim()))
+      .map((t: string | { name?: string }) => (typeof t === 'string' ? t.trim() : (t?.name || '').trim()))
       .filter((t: string) => t && t.length > 0 && t !== 'undefined' && t !== 'null')
 
     const unique = Array.from(new Set(cleaned))
@@ -333,13 +363,50 @@ export function POSTerminal({
     })
   }, [effectiveProducts, category, search])
 
-  // ── Active Bills & Tables State ─────────────────────────────────────────────
-
-  const readyOrders = useMemo(() => {
-    return (orders || []).filter(
-      (order) => order.status === 'Ready' && order.servedAt && order.paymentStatus !== 'Paid'
+  // ── Guarded table-switch: load an existing open bill or clear the cart ──
+  // Prevents the "Maximum update depth exceeded" crash by NOT setting the
+  // cart unconditionally. Only acts on real dine-in tables; Takeaway/Pickup
+  // and empty selections leave the cart untouched. When an open bill exists
+  // for the table, its items are mapped back to CartItem shape (via product
+  // lookup); otherwise the cart is cleared only if it is non-empty.
+  useEffect(() => {
+    if (!selectedTable || selectedTable === 'Takeaway' || selectedTable === 'Pickup') {
+      return
+    }
+    const existingOrder = orders.find(
+      (o) =>
+        o.table?.toLowerCase() === selectedTable.toLowerCase() &&
+        o.paymentStatus !== 'Paid' &&
+        o.status !== 'Cancelled'
     )
-  }, [orders])
+    if (existingOrder && existingOrder.items && existingOrder.items.length > 0) {
+      const mapped: CartItem[] = existingOrder.items.map((oi) => {
+        const product = effectiveProducts.find(
+          (p) => p.name === oi.name || String(p.id) === String(oi.productId ?? '')
+        )
+        return {
+          ...(product || {
+            id: oi.productId ?? oi.name,
+            name: oi.name,
+            category: oi.category || '',
+            price: oi.unitPrice || 0,
+            basePrice: oi.unitPrice || 0,
+          }),
+          qty: oi.qty || 1,
+          note: oi.note,
+          station: oi.station,
+          variantName: oi.variantName,
+          category: oi.category || (product?.category || ''),
+          selectedFlavors: oi.selectedFlavors,
+        } as CartItem
+      })
+      onSetCart(mapped)
+    } else if (cart && cart.length > 0) {
+      onSetCart([])
+    }
+  }, [selectedTable, orders, onSetCart, cart, effectiveProducts])
+
+  // ── Active Bills & Tables State ─────────────────────────────────────────────
 
   const openOrdersCount = useMemo(() => {
     return (orders || []).filter((o) => o.paymentStatus !== 'Paid').length
@@ -394,16 +461,17 @@ export function POSTerminal({
   }
 
   const handleSaveItemNote = () => {
-    if (editingNoteItem) {
-      editingNoteItem.note = itemNoteText.trim()
-      setEditingNoteItem(null)
-      setItemNoteText('')
-      notify(`Note saved for ${editingNoteItem.name}`)
-    }
+    if (!editingNoteItem) return
+    const itemName = editingNoteItem.name
+    const note = itemNoteText.trim()
+    onUpdateCartItem(editingNoteItem.id, (item) => ({ ...item, note }))
+    setEditingNoteItem(null)
+    setItemNoteText('')
+    notify(`Note saved for ${itemName}`)
   }
 
   // Handle Product Click
-  const handleProductClick = (product: any) => {
+  const handleProductClick = (product: Product) => {
     if (!product) return
 
     const isDeal =
@@ -413,7 +481,7 @@ export function POSTerminal({
 
     if (isDeal) {
       setDealModalProduct(product)
-      setDealSelectedFlavor('Chicken Tikka')
+      setDealSelectedFlavor(dealFlavorOptions(product)[0] ?? '')
       return
     }
 
@@ -428,20 +496,20 @@ export function POSTerminal({
   // Confirm Deal Addition
   const handleConfirmDeal = () => {
     if (!dealModalProduct) return
-    const numericId = typeof dealModalProduct.id === 'number' ? dealModalProduct.id : Date.now()
     const dealPrice = Number(dealModalProduct.price || dealModalProduct.basePrice || 0)
+    const flavor = dealSelectedFlavor.trim()
 
     onAdd({
       ...dealModalProduct,
-      id: numericId,
-      name: `${dealModalProduct.name} (${dealSelectedFlavor})`,
+      id: dealModalProduct.id,
+      name: flavor ? `${dealModalProduct.name} (${flavor})` : dealModalProduct.name,
       price: dealPrice,
-      note: `Flavor: ${dealSelectedFlavor}`,
-      selectedFlavors: [dealSelectedFlavor],
+      selectedFlavors: flavor ? [flavor] : [],
     })
 
     notify(`Added ${dealModalProduct.name}`)
     setDealModalProduct(null)
+    setDealSelectedFlavor('')
   }
 
   // ─── PRINT HANDLERS ─────────────────────────────────────────────────────────
@@ -503,20 +571,22 @@ export function POSTerminal({
         orderNumber: String(order.id),
         orderType: order.table.toLowerCase().includes('pickup') ? 'takeaway' : 'dine-in',
         tableNumber: order.table,
-        dateTime: order.servedAt || new Date(),
-        items: order.items.map((it: any) => ({
-          id: String(it.id || it.name),
+        dateTime: order.paidTimestamp
+          ? new Date(order.paidTimestamp)
+          : new Date(order.timestamp ?? order.createdAt),
+        items: order.items.map(it => ({
+          id: String(it.productId ?? it.name),
           name: it.name,
           quantity: it.qty,
-          unitPrice: it.price || 0,
-          totalPrice: (it.price || 0) * it.qty,
+          unitPrice: it.unitPrice || 0,
+          totalPrice: (it.unitPrice || 0) * it.qty,
           kitchenNotes: it.note,
         })),
         subtotal: order.subtotal || order.total,
-        discountAmount: order.discount || 0,
-        taxAmount: order.tax || 0,
+        discountAmount: order.discountAmount || 0,
+        taxAmount: order.taxAmount || 0,
         total: order.total,
-        paymentMethod: 'cash',
+        paymentMethod: order.paymentMethod || 'Cash',
       })
       notify(`Receipt printed for Table: ${order.table}`)
     } catch (err) {
@@ -528,11 +598,46 @@ export function POSTerminal({
   }
 
   return (
-    <div className="flex h-[calc(100vh-56px)] w-full overflow-hidden bg-[#f4f7f5] p-3 text-[#142824]">
+    <div className="flex h-[calc(100dvh-150px)] w-full flex-col overflow-hidden bg-[#f4f7f5] p-3 text-[#142824] md:h-[calc(100vh-56px)] md:flex-row">
+      {/* Mobile view toggle (catalog / cart). Hidden on desktop where both show. */}
+      <div className="mb-3 flex shrink-0 gap-1.5 rounded-2xl border border-[#dce5e0] bg-white p-1.5 shadow-sm md:hidden">
+        <button
+          type="button"
+          onClick={() => setMobileView('catalog')}
+          className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-black transition ${
+            mobileView === 'catalog'
+              ? 'bg-[#173b35] text-white shadow-sm'
+              : 'text-[#61766f] hover:bg-[#edf2ef]'
+          }`}
+        >
+          <Tag size={14} /> Catalog
+          {shownProducts.length > 0 && (
+            <span className="grid h-4 min-w-4 place-items-center rounded-full bg-[#ec6428] px-1 text-[9px] text-white">
+              {shownProducts.length}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileView('cart')}
+          className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-black transition ${
+            mobileView === 'cart'
+              ? 'bg-[#f36b2b] text-white shadow-sm'
+              : 'text-[#61766f] hover:bg-[#edf2ef]'
+          }`}
+        >
+          <ShoppingBag size={14} /> Cart
+          {cart.length > 0 && (
+            <span className="grid h-4 min-w-4 place-items-center rounded-full bg-[#173b35] px-1 text-[9px] text-white">
+              {cart.length}
+            </span>
+          )}
+        </button>
+      </div>
       {/* ══════════════════════════════════════════════════════════════════════
           LEFT PANEL: Order Cart & Pinned Checkout (Fixed 380px on desktop)
           ══════════════════════════════════════════════════════════════════════ */}
-      <section className="flex w-full shrink-0 flex-col overflow-hidden rounded-2xl border border-[#dce5e0] bg-white shadow-sm md:w-[360px] lg:w-[380px] xl:w-[400px]">
+      <section className={`flex w-full flex-col overflow-hidden rounded-2xl border border-[#dce5e0] bg-white shadow-sm ${mobileView === 'cart' ? 'flex' : 'hidden'} flex-1 md:h-auto md:flex md:w-[360px] lg:w-[380px] xl:w-[400px]`}>
         {/* Top Header & Paper Toggle */}
         <div className="flex items-center justify-between border-b border-[#edf1ef] px-4 py-3">
           <div className="flex items-center gap-2">
@@ -686,9 +791,14 @@ export function POSTerminal({
               <span className="flex items-center gap-1.5">
                 <User size={13} className="text-[#ec6428]" /> Counter Takeaway
               </span>
-              <span className="rounded-md bg-white px-2 py-0.5 font-black text-[#173b35] shadow-sm">
-                Token #{Math.floor(10 + Math.random() * 89)}
-              </span>
+              <button
+                type="button"
+                onClick={() => setTakeawayToken(Math.floor(10 + Math.random() * 89))}
+                title="Click to re-roll token number"
+                className="rounded-md bg-white px-2 py-0.5 font-black text-[#173b35] shadow-sm hover:bg-[#f3f6f4]"
+              >
+                Token #{takeawayToken}
+              </button>
             </div>
           )}
         </div>
@@ -890,7 +1000,7 @@ export function POSTerminal({
       {/* ══════════════════════════════════════════════════════════════════════
           RIGHT PANEL: Menu Catalog Grid & Header (Takes remaining width)
           ══════════════════════════════════════════════════════════════════════ */}
-      <section className="ml-3 flex flex-1 flex-col overflow-hidden">
+      <section className={`mt-3 flex flex-1 flex-col overflow-hidden md:mt-0 md:ml-3 ${mobileView === 'catalog' ? 'flex' : 'hidden'} md:flex`}>
         {/* Top Control Bar */}
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#dce5e0] bg-white px-4 py-2.5 shadow-sm">
           <div className="flex items-center gap-2">
@@ -991,7 +1101,13 @@ export function POSTerminal({
                         isDeal ? 'bg-[#fff3ec]' : product.tone || 'bg-[#fff1e8]'
                       }`}
                     >
-                      {isDeal ? (
+                      {product.image ? (
+                        <img
+                          src={product.image}
+                          alt={product.name}
+                          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                        />
+                      ) : isDeal ? (
                         <Gift size={36} className="text-[#f36b2b] transition duration-300 group-hover:scale-110" />
                       ) : (
                         <MenuIcon
@@ -1098,27 +1214,29 @@ export function POSTerminal({
               </ul>
             </div>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-black uppercase text-[#536c65]">
-                Select Pizza Flavor:
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {['Chicken Tikka', 'Chicken Fajita', 'Chicken Supreme'].map((flavor) => (
-                  <button
-                    key={flavor}
-                    type="button"
-                    onClick={() => setDealSelectedFlavor(flavor)}
-                    className={`rounded-xl border p-2.5 text-center text-xs font-black transition ${
-                      dealSelectedFlavor === flavor
-                        ? 'border-[#f36b2b] bg-[#fff5f0] text-[#f36b2b]'
-                        : 'border-[#dfe6e2] bg-white text-[#526a63] hover:bg-[#f8faf9]'
-                    }`}
-                  >
-                    {flavor}
-                  </button>
-                ))}
+            {dealFlavorOptions(dealModalProduct).length > 0 && (
+              <div>
+                <label className="mb-1.5 block text-xs font-black uppercase text-[#536c65]">
+                  Select Flavor:
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {dealFlavorOptions(dealModalProduct).map((flavor) => (
+                    <button
+                      key={flavor}
+                      type="button"
+                      onClick={() => setDealSelectedFlavor(flavor)}
+                      className={`rounded-xl border p-2.5 text-center text-xs font-black transition ${
+                        dealSelectedFlavor === flavor
+                          ? 'border-[#f36b2b] bg-[#fff5f0] text-[#f36b2b]'
+                          : 'border-[#dfe6e2] bg-white text-[#526a63] hover:bg-[#f8faf9]'
+                      }`}
+                    >
+                      {flavor}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="flex items-center justify-between border-t border-[#edf1ef] pt-3">
               <div>
@@ -1145,10 +1263,10 @@ export function POSTerminal({
           title={`Select Option: ${variantProduct.name}`}
           onClose={() => setVariantProduct(null)}
         >
-          {variantProduct.variants?.map((variant: any, idx: number) => {
+          {variantProduct.variants?.map((variant: MenuVariant, idx: number) => {
             const finalPrice = getVariantPrice(variantProduct, variant)
             const multiplier = variant.recipeMultiplier || 1
-            const safeCompositeId = (variantProduct.id || 1) * 1000 + (idx + 1)
+            const safeCompositeId = (Number(variantProduct.id) || 1) * 1000 + (idx + 1)
 
             return (
               <button
@@ -1163,7 +1281,7 @@ export function POSTerminal({
                     name: `${variantProduct.name} — ${variant.name}`,
                     price: finalPrice,
                     recipeMultiplier: multiplier,
-                    recipe: variantProduct.recipe?.map((ing: any) => ({
+                    recipe: variantProduct.recipe?.map((ing: RecipeIngredient) => ({
                       ...ing,
                       quantity: ing.quantity * multiplier,
                     })),

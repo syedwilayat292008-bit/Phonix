@@ -46,6 +46,7 @@ export interface PrintOrderItem {
   id: string;
   name: string;
   variant?: string;
+  image?: string;
   quantity: number;
   unitPrice: number;
   totalPrice: number;
@@ -277,7 +278,7 @@ export function formatDateTime(dateInput?: string | Date): string {
   });
 }
 
-function escapeHtml(str: string = ''): string {
+export function escapeHtml(str: string = ''): string {
   return str
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -323,7 +324,7 @@ function getThermalCss(size: ThermalPaperSize): string {
     body {
       width: ${printableWidth};
       margin: 0 auto;
-      padding: ${is58mm ? '2mm 1mm 10mm 1mm' : '4mm 2mm 14mm 2mm'};
+      padding: ${is58mm ? '1.5mm 1mm 8mm 1mm' : '3mm 2mm 10mm 2mm'};
       font-size: ${fontSizeBase};
       font-family: 'Courier New', Courier, monospace, sans-serif;
       font-weight: 500;
@@ -349,6 +350,13 @@ function getThermalCss(size: ThermalPaperSize): string {
     .brand-info {
       font-size: ${fontSizeSub};
       line-height: 1.2;
+    }
+    .brand-logo {
+      max-height: ${is58mm ? '34px' : '46px'};
+      max-width: ${is58mm ? '34mm' : '52mm'};
+      object-fit: contain;
+      margin: 0 auto 2px;
+      display: block;
     }
 
     /* Dividers */
@@ -737,12 +745,15 @@ export function generateThermalReceiptHtml(data: ThermalReceiptData): string {
     <body>
       <div class="text-center">
         ${data.reprint ? '<div class="reprint-badge">*** DUPLICATE REPRINT ***</div>' : ''}
+        ${data.business.logoUrl ? `<img src="${escapeHtml(data.business.logoUrl)}" alt="logo" class="brand-logo" />` : ''}
         <div class="brand-title">${escapeHtml(data.business.name || 'PHOENIX RESTRO POS')}</div>
         ${data.business.tagline ? `<div class="brand-tagline">${escapeHtml(data.business.tagline)}</div>` : ''}
-        ${data.business.address ? `<div class="brand-info">${escapeHtml(data.business.address)}</div>` : ''}
-        ${data.business.phone ? `<div class="brand-info">Tel: ${escapeHtml(data.business.phone)}</div>` : ''}
-        ${data.business.taxNumber ? `<div class="brand-info">NTN/STRN: ${escapeHtml(data.business.taxNumber)}</div>` : ''}
-        ${data.business.fbrPosId ? `<div class="brand-info">FBR POS ID: ${escapeHtml(data.business.fbrPosId)}</div>` : ''}
+        ${[
+          data.business.address,
+          data.business.phone ? `Tel: ${data.business.phone}` : '',
+          data.business.taxNumber ? `NTN: ${data.business.taxNumber}` : '',
+          data.business.fbrPosId ? `FBR: ${data.business.fbrPosId}` : '',
+        ].filter(Boolean).map((line) => `<div class="brand-info">${escapeHtml(line)}</div>`).join('')}
       </div>
 
       <div class="dashed-line"></div>
@@ -970,7 +981,10 @@ export function generateA4InvoiceHtml(data: A4InvoiceData): string {
 
   const rowsHtml = data.items
     .map((item, idx) => {
-      let desc = escapeHtml(item.name);
+      const imgThumb = item.image
+        ? `<img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.name)}" style="height:36px;width:36px;object-fit:cover;border-radius:4px;border:1px solid #e2e8f0;vertical-align:middle;margin-right:8px;" />`
+        : '';
+      let desc = `${imgThumb}${escapeHtml(item.name)}`;
       if (item.variant) desc += ` &bull; <em>Size: ${escapeHtml(item.variant)}</em>`;
       if (item.selectedFlavors?.length) desc += `<br><small>Flavors: ${escapeHtml(item.selectedFlavors.join(', '))}</small>`;
       if (item.extras?.length) desc += `<br><small>Extras: ${escapeHtml(item.extras.map((e) => e.name).join(', '))}</small>`;
@@ -999,12 +1013,15 @@ export function generateA4InvoiceHtml(data: A4InvoiceData): string {
     </head>
     <body>
       <div class="a4-header">
-        <div>
-          <div class="brand-name">${escapeHtml(data.business.name || 'Cheese Bar Peshawar')}</div>
-          <div class="brand-tagline">${escapeHtml(data.business.tagline || 'Fast Food & Pizza Bar')}</div>
-          <div class="brand-meta">${escapeHtml(data.business.address || 'Arbab Complex, Warsak Road Peshawar')}</div>
-          <div class="brand-meta">Phone: ${escapeHtml(data.business.phone || '091-3092236')} &bull; Email: ${escapeHtml(data.business.email || 'info@cheesebar.pk')}</div>
-          ${data.business.taxNumber ? `<div class="brand-meta"><strong>NTN / Tax ID:</strong> ${escapeHtml(data.business.taxNumber)}</div>` : ''}
+        <div style="display:flex;align-items:flex-start;gap:12px;">
+          ${data.business.logoUrl ? `<img src="${escapeHtml(data.business.logoUrl)}" alt="logo" style="height:54px;width:54px;object-fit:contain;border:1px solid #e2e8f0;border-radius:6px;padding:2px;background:#fff;" />` : ''}
+          <div style="flex:1;">
+            <div class="brand-name">${escapeHtml(data.business.name || 'Phoenix Restro POS')}</div>
+            <div class="brand-tagline">${escapeHtml(data.business.tagline || 'Restaurant POS')}</div>
+            <div class="brand-meta">${escapeHtml(data.business.address || '')}</div>
+            <div class="brand-meta">Phone: ${escapeHtml(data.business.phone || '')} &bull; Email: ${escapeHtml(data.business.email || '')}</div>
+            ${data.business.taxNumber ? `<div class="brand-meta"><strong>NTN / Tax ID:</strong> ${escapeHtml(data.business.taxNumber)}</div>` : ''}
+          </div>
         </div>
         <div>
           <div class="doc-type-title">TAX INVOICE</div>
@@ -1145,10 +1162,10 @@ export function generateA4PurchaseVoucherHtml(data: A4PurchaseVoucherData): stri
     <body>
       <div class="a4-header">
         <div>
-          <div class="brand-name">${escapeHtml(data.business.name || 'Cheese Bar Peshawar')}</div>
-          <div class="brand-tagline">${escapeHtml(data.business.tagline || 'Fast Food & Pizza Bar')}</div>
-          <div class="brand-meta">${escapeHtml(data.business.address || 'Arbab Complex, Warsak Road Peshawar')}</div>
-          <div class="brand-meta">Tel: ${escapeHtml(data.business.phone || '091-3092236 / +92 370 9140408')} &bull; Email: ${escapeHtml(data.business.email || 'accounts@cheesebar.pk')}</div>
+          <div class="brand-name">${escapeHtml(data.business.name || 'Phoenix Restro POS')}</div>
+          <div class="brand-tagline">${escapeHtml(data.business.tagline || 'Restaurant POS')}</div>
+          <div class="brand-meta">${escapeHtml(data.business.address || '')}</div>
+          <div class="brand-meta">Tel: ${escapeHtml(data.business.phone || '')} &bull; Email: ${escapeHtml(data.business.email || '')}</div>
           ${data.business.taxNumber ? `<div class="brand-meta"><strong>NTN / STRN:</strong> ${escapeHtml(data.business.taxNumber)}</div>` : ''}
         </div>
         <div>
@@ -1293,8 +1310,8 @@ export function generateA4SalesReportHtml(data: A4SalesReportData): string {
     <body>
       <div class="a4-header">
         <div>
-          <div class="brand-name">${escapeHtml(data.business.name || 'Cheese Bar Peshawar')}</div>
-          <div class="brand-meta">${escapeHtml(data.business.address || 'Arbab Complex, Warsak Road Peshawar')}</div>
+          <div class="brand-name">${escapeHtml(data.business.name || 'Phoenix Restro POS')}</div>
+          <div class="brand-meta">${escapeHtml(data.business.address || '')}</div>
           <div class="brand-meta">Period: <strong>${escapeHtml(data.dateRange)}</strong></div>
         </div>
         <div>
@@ -1430,8 +1447,8 @@ export function generateA4InventoryReportHtml(data: A4InventoryReportData): stri
     <body>
       <div class="a4-header">
         <div>
-          <div class="brand-name">${escapeHtml(data.business.name || 'Cheese Bar Peshawar')}</div>
-          <div class="brand-meta">${escapeHtml(data.business.address || 'Arbab Complex, Warsak Road Peshawar')}</div>
+          <div class="brand-name">${escapeHtml(data.business.name || 'Phoenix Restro POS')}</div>
+          <div class="brand-meta">${escapeHtml(data.business.address || '')}</div>
           <div class="brand-meta">Department: Kitchen &amp; Raw Materials Stock</div>
         </div>
         <div>
@@ -1512,8 +1529,8 @@ export function generateA4ZReportHtml(data: A4ZReportData): string {
     <body>
       <div class="a4-header">
         <div>
-          <div class="brand-name">${escapeHtml(data.business.name || 'Cheese Bar Peshawar')}</div>
-          <div class="brand-meta">${escapeHtml(data.business.address || 'Arbab Complex, Warsak Road Peshawar')}</div>
+          <div class="brand-name">${escapeHtml(data.business.name || 'Phoenix Restro POS')}</div>
+          <div class="brand-meta">${escapeHtml(data.business.address || '')}</div>
           <div class="brand-meta">Cashier: <strong>${escapeHtml(data.cashierName)}</strong> ${data.terminalId ? `(Terminal: ${data.terminalId})` : ''}</div>
         </div>
         <div>
@@ -1677,20 +1694,104 @@ export async function executePrint(
 /*                          PUBLIC EXPORTED PRINT TRIGGERS                    */
 /* -------------------------------------------------------------------------- */
 
+import { phoenixSync } from '../lib/sync'
+
 /**
- * Print 80mm or 58mm Thermal Customer Receipt
+ * Resolve the configured thermal printer IP (Counter or Kitchen) from localStorage.
+ * Falls back to the Phoenix sync server IP or 127.0.0.1.
  */
-export async function printThermalReceipt(data: ThermalReceiptData): Promise<boolean> {
-  const html = generateThermalReceiptHtml(data);
-  return executePrint(html, `Receipt_${data.invoiceNumber || 'Order'}`);
+export function getPrinterIp(role: 'counter' | 'kitchen' = 'counter'): string {
+  try {
+    const roleKey = `phoenix_printer_${role}_ip`
+    const roleIp = localStorage.getItem(roleKey)
+    if (roleIp && roleIp.trim()) return roleIp.trim()
+  } catch {
+    /* ignore */
+  }
+  try {
+    const serverIp = localStorage.getItem('phoenix_server_ip')
+    if (serverIp && serverIp.trim()) {
+      const clean = serverIp.trim().replace(/^https?:\/\//, '').replace(/\/$/, '')
+      return clean.split(':')[0]
+    }
+  } catch {
+    /* ignore */
+  }
+  return '127.0.0.1'
 }
 
 /**
- * Print 80mm or 58mm Kitchen Order Ticket (KOT)
+ * Convert a thermal HTML string to plain text for raw ESC/POS output.
+ */
+function htmlToPlainText(html: string): string {
+  try {
+    const div = document.createElement('div')
+    div.innerHTML = html
+    // Convert <br> and block elements to newlines
+    div.querySelectorAll('br').forEach((br) => br.replaceWith('\n'))
+    const text = div.textContent || div.innerText || ''
+    // Collapse excessive blank lines
+    return text.replace(/\n{3,}/g, '\n\n').trim()
+  } catch {
+    return html.replace(/<[^>]*>/g, '')
+  }
+}
+
+/**
+ * Dual-mode thermal printer:
+ *  1. Attempt direct network ESC/POS print to the printer IP (Port 9100)
+ *     via the Phoenix sync backend (/api/print/raw).
+ *  2. If that fails (offline / no printer), fall back to a hidden iframe
+ *     with auto-spooled CSS @page styling for 80mm / 58mm paper widths.
+ */
+export async function dualPrintThermal(
+  htmlContent: string,
+  paperSize: ThermalPaperSize = '80mm',
+  role: 'counter' | 'kitchen' = 'counter'
+): Promise<{ printed: boolean; mode: 'escpos' | 'iframe' }> {
+  // ── Attempt 1: Direct ESC/POS via the sync backend ────────────────────────
+  try {
+    const printerIp = getPrinterIp(role)
+    const rawText = htmlToPlainText(htmlContent)
+    const escposContent =
+      `\x1B\x48\x01` + // initialize
+      rawText +
+      `\x1D\x56\x00` // cut paper
+    const ok = await phoenixSync.printRawThermal(escposContent, printerIp, false, true)
+    if (ok) {
+      return { printed: true, mode: 'escpos' }
+    }
+  } catch (err) {
+    console.warn('[Print] Direct ESC/POS attempt failed, falling back to iframe:', err)
+  }
+
+  // ── Attempt 2: Hidden iframe with @page CSS fallback ──────────────────────
+  const widthPx = paperSize === '80mm' ? 280 : 180
+  const pageStyle = `
+    @page { size: ${paperSize}; margin: 6mm; }
+    body { width: ${widthPx}px; font-family: 'Courier New', monospace; font-size: 12px; color: #000; margin: 0; }
+  `
+  const wrappedHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${pageStyle}</style></head><body>${htmlContent}</body></html>`
+  const ok = await executePrint(wrappedHtml, `Thermal_${paperSize}_${role}`)
+  return { printed: ok, mode: 'iframe' }
+}
+
+/**
+ * Print 80mm or 58mm Thermal Customer Receipt (dual-mode)
+ */
+export async function printThermalReceipt(data: ThermalReceiptData): Promise<boolean> {
+  const html = generateThermalReceiptHtml(data);
+  const { printed } = await dualPrintThermal(html, data.paperSize || '80mm', 'counter');
+  return printed;
+}
+
+/**
+ * Print 80mm or 58mm Kitchen Order Ticket (KOT) (dual-mode)
  */
 export async function printThermalKOT(data: ThermalKOTData): Promise<boolean> {
   const html = generateThermalKOTHtml(data);
-  return executePrint(html, `KOT_${data.orderNumber || 'Ticket'}`);
+  const { printed } = await dualPrintThermal(html, data.paperSize || '80mm', 'kitchen');
+  return printed;
 }
 
 /**

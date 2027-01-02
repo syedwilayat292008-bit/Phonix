@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, ArrowRight, Delete, Flame, Lock, ShieldCheck, User, Users } from 'lucide-react'
 import type { BusinessProfile, StaffMember } from '../lib/data'
+import { usePhoenixSync } from '../lib/sync'
 
 interface LoginProps {
   business: BusinessProfile
@@ -10,6 +11,8 @@ interface LoginProps {
 }
 
 export function LoginPage({ business, staff, onLogin }: LoginProps) {
+  // ─── Phoenix sync connection ───────────────────────────────────────────────
+  const { verifyPin } = usePhoenixSync()
   const [pin, setPin]             = useState('')
   const [error, setError]         = useState('')
   const [shake, setShake]         = useState(false)
@@ -29,10 +32,19 @@ export function LoginPage({ business, staff, onLogin }: LoginProps) {
   // Focus hidden input on mount and mode change
   useEffect(() => { inputRef.current?.focus() }, [mode])
 
+  // Reset the lock countdown when the locked state flips to true, without
+  // calling setState synchronously inside the effect (render-time adjust).
+  const [prevLocked, setPrevLocked] = useState(false)
+  if (locked && !prevLocked) {
+    setPrevLocked(true)
+    setLockTimer(lockDuration)
+  } else if (!locked && prevLocked) {
+    setPrevLocked(false)
+  }
+
   // Lock countdown
   useEffect(() => {
     if (!locked) return
-    setLockTimer(lockDuration)
     intervalRef.current = setInterval(() => {
       setLockTimer(prev => {
         if (prev <= 1) {
@@ -48,12 +60,10 @@ export function LoginPage({ business, staff, onLogin }: LoginProps) {
     return () => { if (intervalRef.current) clearInterval(intervalRef.current) }
   }, [locked])
 
-  // Clear error when user types
-  useEffect(() => { if (pin.length > 0) setError('') }, [pin])
-
   const handleDigit = useCallback((digit: string) => {
     if (locked) return
     if (success) return
+    setError('')
     setPin(prev => {
       if (prev.length >= maxLength) return prev
       return prev + digit
@@ -62,6 +72,7 @@ export function LoginPage({ business, staff, onLogin }: LoginProps) {
 
   const handleBackspace = useCallback(() => {
     if (locked || success) return
+    setError('')
     setPin(prev => prev.slice(0, -1))
   }, [locked, success])
 
@@ -71,7 +82,7 @@ export function LoginPage({ business, staff, onLogin }: LoginProps) {
     setError('')
   }, [locked, success])
 
-  const authenticate = useCallback(() => {
+  const authenticate = useCallback(async () => {
     if (locked || !pin.length) return
 
     if (mode === 'manager') {
@@ -98,6 +109,20 @@ export function LoginPage({ business, staff, onLogin }: LoginProps) {
       }
     }
 
+    // Fallback: verify the PIN against the synced staff database.
+    try {
+      const res = await verifyPin(pin)
+      if (res.success && res.user) {
+        const user = res.user as StaffMember
+        setSuccess(user)
+        setError('')
+        setTimeout(() => onLogin(user), 600)
+        return
+      }
+    } catch {
+      /* fall through to failed-attempt handling below */
+    }
+
     // Failed
     const newAttempts = attempts + 1
     setAttempts(newAttempts)
@@ -111,7 +136,7 @@ export function LoginPage({ business, staff, onLogin }: LoginProps) {
     } else {
       setError(`Invalid PIN. ${maxAttempts - newAttempts} attempt${maxAttempts - newAttempts !== 1 ? 's' : ''} remaining.`)
     }
-  }, [pin, mode, staff, attempts, locked, onLogin])
+  }, [pin, mode, staff, attempts, locked, onLogin, verifyPin])
 
   // Auto-submit when PIN reaches full length
   useEffect(() => {

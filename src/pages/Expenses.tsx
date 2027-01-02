@@ -1,7 +1,5 @@
-import { useEffect, useMemo, useState, useRef } from 'react'
+import { useEffect, useMemo, useState, useRef, useCallback } from 'react'
 import {
-  Building2,
-  Check,
   CircleDollarSign,
   Clock3,
   Edit3,
@@ -17,17 +15,14 @@ import {
   Printer,
   FileText,
   Phone,
-  ArrowUpRight,
-  ArrowDownLeft,
   CheckCircle2,
   History,
   CreditCard,
   Calendar,
-  AlertCircle,
-  Receipt,
-  TrendingUp,
 } from 'lucide-react'
-import { money } from '../lib/data'
+import { money, normalizeStockItem } from '../lib/data'
+import { STORAGE_KEYS, readStorage, writeStorage } from '../lib/storage'
+import { usePhoenixSync } from '../lib/sync'
 import { Field, StatCard } from '../components/UI'
 
 /* =========================================================================
@@ -190,7 +185,78 @@ const AVATAR_COLORS = [
   'bg-[#fef9c3] text-[#ca8a04]',
 ]
 
-export function ExpensesPage({ notify }: { notify: (s: string) => void }) {
+/** Reads + normalizes inventory from storage into the local InventoryItem shape. */
+function loadInventoryFromStorage(): InventoryItem[] {
+  try {
+    const storedInv = readStorage<unknown[] | null>(STORAGE_KEYS.INVENTORY, null, STORAGE_KEYS.INVENTORY_LEGACY)
+    if (Array.isArray(storedInv)) {
+      return storedInv.map((item, idx) => {
+        const norm = normalizeStockItem(item, idx)
+        return {
+          id: String(norm.id),
+          name: norm.name || 'Stock Item',
+          category: norm.category || 'General',
+          currentStock: norm.stock,
+          unit: norm.unit || 'units',
+          costPerUnit: norm.cost,
+          supplier: norm.supplier || '',
+          supplierContact: norm.supplierContact || '',
+          sku: String(norm.id),
+        }
+      })
+    }
+  } catch (e) {
+    console.error('Failed to load inventory:', e)
+  }
+  return []
+}
+
+/** Pure supplier derivation: stored suppliers + auto-discovered ones from inventory. */
+function buildSuppliers(inventory: InventoryItem[], storedSuppliers: Supplier[]): Supplier[] {
+  const supplierList = Array.isArray(storedSuppliers) ? storedSuppliers : []
+  const existingNames = new Set(supplierList.map((s) => s.name.toLowerCase().trim()))
+  const discoveredSuppliers: Supplier[] = []
+
+  inventory.forEach((item) => {
+    const supName = (item.supplier || '').trim()
+    if (supName && !existingNames.has(supName.toLowerCase())) {
+      existingNames.add(supName.toLowerCase())
+      const initials =
+        supName
+          .split(' ')
+          .map((w) => w[0])
+          .join('')
+          .slice(0, 2)
+          .toUpperCase() || 'SP'
+
+      discoveredSuppliers.push({
+        id: `sup-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        name: supName,
+        category: item.category || 'General Distributor',
+        items: 0,
+        balance: 0,
+        initials,
+        color: AVATAR_COLORS[(supplierList.length + discoveredSuppliers.length) % AVATAR_COLORS.length],
+        contact: item.supplierContact || 'Contact not specified',
+      })
+    }
+  })
+
+  return [...supplierList, ...discoveredSuppliers].map((s) => {
+    const count = inventory.filter(
+      (inv) => (inv.supplier || '').toLowerCase().trim() === s.name.toLowerCase().trim()
+    ).length
+    return { ...s, items: count }
+  })
+}
+
+export function ExpensesPage({
+  notify,
+  hideSuppliers = false,
+}: {
+  notify: (s: string) => void
+  hideSuppliers?: boolean
+}) {
   const [tab, setTab] = useState<'Expenses' | 'Suppliers'>('Expenses')
   const [showAddModal, setShowAddModal] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -244,126 +310,62 @@ export function ExpensesPage({ notify }: { notify: (s: string) => void }) {
     category: SUPPLIER_CATEGORIES[0],
   })
 
-  // Data States
-  const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([])
-  const [expenses, setExpenses] = useState<Expense[]>([])
-  const [suppliers, setSuppliers] = useState<Supplier[]>([])
-  const [timelineRecords, setTimelineRecords] = useState<SupplierTimelineRecord[]>([])
-  const [businessProfile, setBusinessProfile] = useState<BusinessProfile>(getStoredBusinessProfile())
+  // Data States (hydrated lazily on mount — no effect, no render loop)
+  const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>(() => loadInventoryFromStorage())
+  const [expenses, setExpenses] = useState<Expense[]>(() => {
+    try {
+      const stored = readStorage<Expense[] | null>(STORAGE_KEYS.EXPENSES, null)
+      return Array.isArray(stored) ? stored : []
+    } catch {
+      return []
+    }
+  })
+  const [suppliers, setSuppliers] = useState<Supplier[]>(() => {
+    const inv = loadInventoryFromStorage()
+    const stored = readStorage<Supplier[] | null>(STORAGE_KEYS.SUPPLIERS, null)
+    return buildSuppliers(inv, Array.isArray(stored) ? stored : [])
+  })
+  const [timelineRecords, setTimelineRecords] = useState<SupplierTimelineRecord[]>(() => {
+    try {
+      const stored = readStorage<SupplierTimelineRecord[] | null>(STORAGE_KEYS.SUPPLIER_PAYMENTS, null)
+      return Array.isArray(stored) ? stored : []
+    } catch {
+      return []
+    }
+  })
+  const [businessProfile, setBusinessProfile] = useState<BusinessProfile>(() => getStoredBusinessProfile())
 
   /* -------------------------------------------------------------------------
      LOAD DATA FROM DYNAMIC STORAGE
      ------------------------------------------------------------------------- */
-  const loadData = () => {
+  const loadData = useCallback(() => {
     setBusinessProfile(getStoredBusinessProfile())
+    setInventoryItems(loadInventoryFromStorage())
 
-    // 1. Load Inventory
-    let loadedInventory: InventoryItem[] = []
     try {
-      const savedInv =
-        localStorage.getItem('phoenix_inventory') ||
-        localStorage.getItem('phoenix_inventory_items')
-      if (savedInv) {
-        const parsed = JSON.parse(savedInv)
-        if (Array.isArray(parsed)) {
-          loadedInventory = parsed.map((item: any, idx: number) => ({
-            id: item.id || `INV-${idx + 1}`,
-            name: item.name || 'Stock Item',
-            category: item.category || 'General',
-            currentStock: Number(item.currentStock ?? item.stock ?? 0),
-            unit: item.unit || 'units',
-            costPerUnit: Number(item.costPerUnit ?? item.cost ?? item.unitCost ?? 0),
-            supplier: item.supplier || '',
-            supplierContact: item.supplierContact || '',
-            sku: item.sku || item.id,
-          }))
-          setInventoryItems(loadedInventory)
-        }
-      } else {
-        setInventoryItems([])
-      }
-    } catch (e) {
-      console.error('Failed to load inventory:', e)
-    }
-
-    // 2. Load Expenses
-    try {
-      const savedExpenses = localStorage.getItem('phoenix_expenses')
-      if (savedExpenses) {
-        setExpenses(JSON.parse(savedExpenses))
-      } else {
-        setExpenses([])
-      }
+      const storedExpenses = readStorage<Expense[] | null>(STORAGE_KEYS.EXPENSES, null)
+      setExpenses(Array.isArray(storedExpenses) ? storedExpenses : [])
     } catch (e) {
       console.error('Failed to load expenses:', e)
     }
 
-    // 3. Load Timeline Records
     try {
-      const savedTimeline = localStorage.getItem('phoenix_supplier_payments')
-      if (savedTimeline) {
-        setTimelineRecords(JSON.parse(savedTimeline))
-      } else {
-        setTimelineRecords([])
-      }
+      const storedTimeline = readStorage<SupplierTimelineRecord[] | null>(STORAGE_KEYS.SUPPLIER_PAYMENTS, null)
+      setTimelineRecords(Array.isArray(storedTimeline) ? storedTimeline : [])
     } catch (e) {
       console.error('Failed to load timeline records:', e)
     }
 
-    // 4. Load & Synchronize Suppliers
     try {
-      const savedSuppliers = localStorage.getItem('phoenix_suppliers')
-      let supplierList: Supplier[] = []
-      if (savedSuppliers) {
-        supplierList = JSON.parse(savedSuppliers)
-      }
-
-      // Auto-discover suppliers registered in inventory items
-      const existingNames = new Set(supplierList.map((s) => s.name.toLowerCase().trim()))
-      const discoveredSuppliers: Supplier[] = []
-
-      loadedInventory.forEach((item) => {
-        const supName = (item.supplier || '').trim()
-        if (supName && !existingNames.has(supName.toLowerCase())) {
-          existingNames.add(supName.toLowerCase())
-          const initials =
-            supName
-              .split(' ')
-              .map((w) => w[0])
-              .join('')
-              .slice(0, 2)
-              .toUpperCase() || 'SP'
-
-          discoveredSuppliers.push({
-            id: `sup-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-            name: supName,
-            category: item.category || 'General Distributor',
-            items: 0,
-            balance: 0,
-            initials,
-            color: AVATAR_COLORS[(supplierList.length + discoveredSuppliers.length) % AVATAR_COLORS.length],
-            contact: item.supplierContact || 'Contact not specified',
-          })
-        }
-      })
-
-      const combined = [...supplierList, ...discoveredSuppliers].map((s) => {
-        const count = loadedInventory.filter(
-          (inv) => (inv.supplier || '').toLowerCase().trim() === s.name.toLowerCase().trim()
-        ).length
-        return { ...s, items: count }
-      })
-
-      setSuppliers(combined)
+      const storedSuppliers = readStorage<Supplier[] | null>(STORAGE_KEYS.SUPPLIERS, null)
+      setSuppliers(buildSuppliers(loadInventoryFromStorage(), Array.isArray(storedSuppliers) ? storedSuppliers : []))
     } catch (e) {
       console.error('Failed to load suppliers:', e)
     }
-  }
-
-  useEffect(() => {
-    loadData()
   }, [])
 
+  // Live sync with storage events (setState happens in event handlers, not the
+  // effect body, so this is render-safe). Mount data is hydrated lazily above.
   useEffect(() => {
     const handleSync = () => loadData()
     window.addEventListener('storage', handleSync)
@@ -372,34 +374,80 @@ export function ExpensesPage({ notify }: { notify: (s: string) => void }) {
       window.removeEventListener('storage', handleSync)
       window.removeEventListener('phoenix:database-updated', handleSync)
     }
-  }, [])
+  }, [loadData])
+
+  // ─── Phoenix sync connection ───────────────────────────────────────────────
+  const { getExpenses, createExpense, subscribe } = usePhoenixSync()
+
+  // Map data.ts ExpenseItem → local Expense shape for rendering.
+  const mapExpense = (e: import('../lib/data').ExpenseItem): Expense => ({
+    id: Number(e.id) || 0,
+    title: e.title,
+    vendor: e.supplier || 'Direct expense',
+    category: e.category,
+    date: e.date,
+    amount: e.amount,
+    status: e.status,
+  })
+
+  const refreshExpenses = useCallback(() => {
+    getExpenses().then((items) => setExpenses(items.map(mapExpense)))
+  }, [getExpenses])
+
+  // Listen for expenses logged through the sync layer (LAN/multi-terminal).
+  useEffect(() => {
+    const unsub = subscribe('expense:logged', refreshExpenses)
+    return unsub
+  }, [subscribe, getExpenses, refreshExpenses])
+
+  // Log an expense through the sync layer (persists + broadcasts).
+  const logExpense = async (title: string, amount: number, category: string) => {
+    await createExpense({
+      title,
+      description: title,
+      amount,
+      category,
+      date: new Date().toISOString().slice(0, 10),
+    })
+  }
 
   /* -------------------------------------------------------------------------
      PERSISTENCE HANDLERS
      ------------------------------------------------------------------------- */
   const saveExpenses = (newExpenses: Expense[]) => {
     setExpenses(newExpenses)
-    localStorage.setItem('phoenix_expenses', JSON.stringify(newExpenses))
-    window.dispatchEvent(new CustomEvent('phoenix:database-updated', { detail: { type: 'expenses' } }))
+    writeStorage(STORAGE_KEYS.EXPENSES, newExpenses)
   }
 
   const saveSuppliers = (newSuppliers: Supplier[]) => {
     setSuppliers(newSuppliers)
-    localStorage.setItem('phoenix_suppliers', JSON.stringify(newSuppliers))
-    window.dispatchEvent(new CustomEvent('phoenix:database-updated', { detail: { type: 'suppliers' } }))
+    writeStorage(STORAGE_KEYS.SUPPLIERS, newSuppliers)
   }
 
   const saveTimelineRecords = (newTimeline: SupplierTimelineRecord[]) => {
     setTimelineRecords(newTimeline)
-    localStorage.setItem('phoenix_supplier_payments', JSON.stringify(newTimeline))
-    window.dispatchEvent(new CustomEvent('phoenix:database-updated', { detail: { type: 'supplier-payments' } }))
+    writeStorage(STORAGE_KEYS.SUPPLIER_PAYMENTS, newTimeline)
   }
 
   const saveInventory = (newItems: InventoryItem[]) => {
     setInventoryItems(newItems)
-    localStorage.setItem('phoenix_inventory', JSON.stringify(newItems))
-    localStorage.setItem('phoenix_inventory_items', JSON.stringify(newItems))
-    window.dispatchEvent(new CustomEvent('phoenix:database-updated', { detail: { type: 'inventory' } }))
+    const normalized = newItems.map((it, idx) =>
+      normalizeStockItem(
+        {
+          id: it.id,
+          name: it.name,
+          category: it.category,
+          stock: it.currentStock ?? it.stock ?? 0,
+          unit: it.unit,
+          par: 0,
+          cost: it.costPerUnit,
+          supplier: it.supplier,
+          supplierContact: it.supplierContact,
+        },
+        idx
+      )
+    )
+    writeStorage(STORAGE_KEYS.INVENTORY, normalized, STORAGE_KEYS.INVENTORY_LEGACY)
   }
 
   /* -------------------------------------------------------------------------
@@ -503,7 +551,7 @@ export function ExpensesPage({ notify }: { notify: (s: string) => void }) {
     const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
     // 1. Update Inventory Stock Levels directly
-    let updatedInventory = [...inventoryItems]
+    const updatedInventory = [...inventoryItems]
     activeLines.forEach((line) => {
       const idx = updatedInventory.findIndex((it) => it.id === line.id || it.name.toLowerCase() === line.name.toLowerCase())
       if (idx !== -1) {
@@ -744,7 +792,7 @@ export function ExpensesPage({ notify }: { notify: (s: string) => void }) {
     notify(`Supplier "${newSupplier.name}" added successfully`)
   }
 
-  const handleCreateExpense = () => {
+  const handleCreateExpense = async () => {
     const amountNum = parseFloat(expenseForm.amount)
     if (!expenseForm.title.trim()) return notify('Enter an expense title')
     if (isNaN(amountNum) || amountNum <= 0) return notify('Enter a valid amount')
@@ -759,7 +807,10 @@ export function ExpensesPage({ notify }: { notify: (s: string) => void }) {
       status: expenseForm.status,
     }
 
-    saveExpenses([newExpense, ...expenses])
+    // Persist through the sync layer (writes storage + broadcasts), then
+    // refresh local state from storage.
+    await logExpense(newExpense.title, newExpense.amount, newExpense.category)
+    refreshExpenses()
     setShowAddModal(false)
     setExpenseForm({
       title: '',
@@ -786,7 +837,7 @@ export function ExpensesPage({ notify }: { notify: (s: string) => void }) {
         <div className="flex flex-col justify-between gap-3 border-b border-[#e9eeeb] p-4 sm:flex-row sm:items-center sm:p-5">
           <div className="flex items-center gap-3">
             <div className="flex rounded-xl bg-[#f0f4f2] p-1">
-              {(['Expenses', 'Suppliers'] as const).map((item) => (
+              {(hideSuppliers ? (['Expenses'] as const) : (['Expenses', 'Suppliers'] as const)).map((item) => (
                 <button
                   key={item}
                   type="button"
@@ -1102,7 +1153,12 @@ export function ExpensesPage({ notify }: { notify: (s: string) => void }) {
                 <label className="mb-1 block font-bold text-[#556d66]">Payment Mode</label>
                 <select
                   value={paymentForm.method}
-                  onChange={(e) => setPaymentForm((prev) => ({ ...prev, method: e.target.value as any }))}
+                  onChange={(e) =>
+                    setPaymentForm((prev) => ({
+                      ...prev,
+                      method: e.target.value as NonNullable<SupplierTimelineRecord['method']>,
+                    }))
+                  }
                   className="w-full rounded-xl border border-[#cbdad4] bg-white px-3 py-2.5 font-bold outline-none"
                 >
                   <option value="Cash Float">Cash Float (Drawer)</option>

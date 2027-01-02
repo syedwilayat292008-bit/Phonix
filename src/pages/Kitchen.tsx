@@ -8,22 +8,20 @@ import {
   Clock3,
   Filter,
   Flame,
-  History,
   Printer,
   ReceiptText,
   RotateCcw,
   Search,
   ShoppingBag,
   Store,
-  Timer,
-  User,
-  UtensilsCrossed,
   Volume2,
   VolumeX,
   X,
   Zap,
 } from 'lucide-react'
-import type { KitchenItem, KitchenOrder, KitchenStatus } from '../lib/data'
+import type { KitchenOrder, KitchenStatus } from '../lib/data'
+import { usePhoenixSync } from '../lib/sync'
+import { escapeHtml } from '../utils/print'
 import { StatCard } from '../components/UI'
 
 // ─── Sound Chime Helper (Zero-dependency Web Audio API) ────────────────────────
@@ -63,12 +61,12 @@ function printKitchenTicket(order: KitchenOrder) {
     .map(
       item => `
       <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; font-size: 15px; font-weight: bold;">
-        <span>${item.qty} × ${item.name}</span>
-        <span style="font-size: 11px; color: #555;">${item.station || ''}</span>
+        <span>${item.qty} × ${escapeHtml(item.name)}</span>
+        <span style="font-size: 11px; color: #555;">${escapeHtml(item.station || '')}</span>
       </div>
       ${
         item.note
-          ? `<div style="font-size: 12px; color: #c2410c; margin-left: 20px; margin-bottom: 6px; font-style: italic;">↳ ${item.note}</div>`
+          ? `<div style="font-size: 12px; color: #c2410c; margin-left: 20px; margin-bottom: 6px; font-style: italic;">↳ ${escapeHtml(item.note)}</div>`
           : ''
       }
     `
@@ -79,7 +77,7 @@ function printKitchenTicket(order: KitchenOrder) {
     <!DOCTYPE html>
     <html>
       <head>
-        <title>KOT - ${order.id}</title>
+        <title>KOT - ${escapeHtml(order.id)}</title>
         <style>
           @page { margin: 0; }
           body {
@@ -99,15 +97,15 @@ function printKitchenTicket(order: KitchenOrder) {
       <body>
         <div class="center">
           <div class="bold" style="font-size: 18px; letter-spacing: 1px;">*** KITCHEN ORDER TICKET ***</div>
-          <div class="huge" style="margin-top: 6px;">${order.table.toUpperCase()}</div>
-          <div style="font-size: 12px; margin-top: 2px;">Order #${order.id} | Server: ${order.server || 'Main'}</div>
-          <div style="font-size: 12px;">Time: ${order.placed} (${order.source})</div>
+          <div class="huge" style="margin-top: 6px;">${escapeHtml(order.table.toUpperCase())}</div>
+          <div style="font-size: 12px; margin-top: 2px;">Order #${escapeHtml(order.id)} | Server: ${escapeHtml(order.server || 'Main')}</div>
+          <div style="font-size: 12px;">Time: ${escapeHtml(order.placed)} (${escapeHtml(order.source)})</div>
         </div>
         <div class="divider"></div>
         <div>${itemsHtml}</div>
         ${
           order.notes
-            ? `<div class="divider"></div><div style="font-size: 13px; font-weight: bold; color: #b91c1c;">SPECIAL INSTRUCTIONS:<br/>${order.notes}</div>`
+            ? `<div class="divider"></div><div style="font-size: 13px; font-weight: bold; color: #b91c1c;">SPECIAL INSTRUCTIONS:<br/>${escapeHtml(order.notes)}</div>`
             : ''
         }
         <div class="divider"></div>
@@ -142,28 +140,55 @@ export function KitchenPage({
   const [search, setSearch] = useState('')
   const [soundEnabled, setSoundEnabled] = useState(true)
 
+  // ── Phoenix sync connection ─────────────────────────────────────────────
+  const { getOrders, updateOrderStatus, subscribe } = usePhoenixSync()
+
+  // Auto-refresh on real-time order events (synced from storage/LAN).
+  // Merge synced orders into the prop-driven list (prop takes precedence,
+  // sync fills gaps) — never overwrite, so prop-driven state stays authoritative.
+  useEffect(() => {
+    const reload = () => {
+      getOrders().then((all) => {
+        setOrders((current) => {
+          const ids = new Set(current.map((o) => o.id))
+          const merged = [...current, ...all.filter((o) => !ids.has(o.id))]
+          return merged
+        })
+      })
+    }
+    reload()
+    const unsub1 = subscribe('order:created', reload)
+    const unsub2 = subscribe('order:status_changed', reload)
+    return () => {
+      unsub1()
+      unsub2()
+    }
+  }, [subscribe, getOrders, setOrders])
+
+  // Update order status through the sync layer (persists + broadcasts).
+  const setStatus = (id: string, status: KitchenStatus) => {
+    updateOrderStatus(id, status)
+  }
+
   // Track previous count to chime on new orders
   const activeOrders = useMemo(() => orders.filter(order => !order.servedAt), [orders])
   const servedOrders = useMemo(() => orders.filter(order => !!order.servedAt), [orders])
+
+  // Periodic clock tick so elapsed times stay accurate without mutating orders
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [])
+
+  const elapsedMinutes = (order: KitchenOrder) =>
+    Math.max(0, Math.floor((now - (order.timestamp ?? order.createdAt)) / 60000))
 
   useEffect(() => {
     if (activeOrders.length > 0 && soundEnabled) {
       playKitchenChime()
     }
   }, [activeOrders.length, soundEnabled])
-
-  // Periodic elapsed time ticker
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setOrders(current =>
-        current.map(order => {
-          if (order.servedAt) return order
-          return { ...order, elapsed: (order.elapsed || 0) + 1 }
-        })
-      )
-    }, 60000)
-    return () => clearInterval(timer)
-  }, [setOrders])
 
   const columns: { status: KitchenStatus; label: string; color: string; dot: string; bg: string }[] = [
     {
@@ -214,6 +239,7 @@ export function KitchenPage({
     setOrders(current =>
       current.map(item => (item.id === order.id ? { ...item, status: next } : item))
     )
+    setStatus(order.id, next)
     notify(`${order.id} moved to ${next}`)
   }
 
@@ -264,9 +290,9 @@ export function KitchenPage({
 
   // Average time calculations
   const avg = Math.round(
-    activeOrders.reduce((sum, o) => sum + (o.elapsed || 0), 0) / Math.max(1, activeOrders.length)
+    activeOrders.reduce((sum, o) => sum + elapsedMinutes(o), 0) / Math.max(1, activeOrders.length)
   )
-  const lateOrdersCount = activeOrders.filter(o => o.elapsed > 18 && o.status !== 'Ready').length
+  const lateOrdersCount = activeOrders.filter(o => elapsedMinutes(o) > 18 && o.status !== 'Ready').length
 
   return (
     <div className="space-y-5">
@@ -421,6 +447,7 @@ export function KitchenPage({
                     <KitchenCard
                       key={order.id}
                       order={order}
+                      elapsed={elapsedMinutes(order)}
                       statusStyle={column.color}
                       onAdvance={() => advance(order)}
                       onToggleItem={idx => toggleItemComplete(order.id, idx)}
@@ -452,6 +479,7 @@ export function KitchenPage({
               <KitchenCard
                 key={order.id}
                 order={order}
+                elapsed={elapsedMinutes(order)}
                 statusStyle={
                   order.status === 'Queued'
                     ? 'bg-[#fff5e8] text-[#a96516]'
@@ -505,7 +533,7 @@ export function KitchenPage({
                     <td className="text-[#627771]">
                       {order.placed} → <b className="text-[#28845a]">{order.servedAt || 'Done'}</b>
                     </td>
-                    <td className="font-semibold text-[#627771]">{order.elapsed} min</td>
+                    <td className="font-semibold text-[#627771]">{elapsedMinutes(order)} min</td>
                     <td className="max-w-xs truncate text-[#233934]">
                       {order.items.map(i => `${i.qty}× ${i.name}`).join(', ')}
                     </td>
@@ -541,19 +569,21 @@ export function KitchenPage({
 
 function KitchenCard({
   order,
+  elapsed,
   statusStyle,
   onAdvance,
   onToggleItem,
   onPrint,
 }: {
   order: KitchenOrder
+  elapsed: number
   statusStyle: string
   onAdvance: () => void
   onToggleItem: (idx: number) => void
   onPrint: () => void
 }) {
-  const isLate = order.elapsed > 18 && order.status !== 'Ready'
-  const isWarning = order.elapsed > 10 && order.elapsed <= 18 && order.status !== 'Ready'
+  const isLate = elapsed > 18 && order.status !== 'Ready'
+  const isWarning = elapsed > 10 && elapsed <= 18 && order.status !== 'Ready'
 
   return (
     <article
@@ -605,7 +635,7 @@ function KitchenCard({
             }`}
           >
             <Clock3 size={12} />
-            {order.elapsed} min elapsed
+            {elapsed} min elapsed
           </span>
         </div>
 

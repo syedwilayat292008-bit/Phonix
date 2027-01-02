@@ -13,41 +13,9 @@ import {
   User,
   Phone,
 } from 'lucide-react'
-import type { KitchenOrder } from '../lib/data'
-import { money } from '../lib/data'
-
-export interface InvoiceRecord {
-  id: string
-  orderId: string
-  invoiceNumber: string
-  createdAt: number
-  date: string
-  time: string
-  table: string
-  source: string
-  cashier: string
-  customerName?: string
-  customerPhone?: string
-  subtotal: number
-  taxRate: number
-  taxAmount: number
-  discountRate: number
-  discountAmount: number
-  total: number
-  amountTendered: number
-  changeAmount: number
-  paymentMethod: string
-  paymentReference?: string
-  status: 'Paid' | 'Refunded' | 'Cancelled'
-  items: Array<{
-    productId: number
-    name: string
-    qty: number
-    unitPrice: number
-    totalPrice: number
-    notes?: string
-  }>
-}
+import type { Invoice, KitchenOrder } from '../lib/data'
+import { buildInvoiceNumber, money } from '../lib/data'
+import { STORAGE_KEYS } from '../lib/storage'
 
 const methods = [
   { name: 'Cash', icon: Banknote, note: 'Cash drawer' },
@@ -116,21 +84,28 @@ export function PaymentModal({
       paymentReference: reference,
       amountTendered: method === 'Cash' ? Number(tendered) : order.total,
       change,
-      paidAt: paidTime as any,
+      paidAmount: method === 'Cash' ? Number(tendered) : order.total,
+      paidAt: paidTime,
       paidTimestamp: now,
       paymentStatus: 'Paid',
       status: 'Served',
       cashier,
+      server: cashier,
+      serviceType: order.source,
+      customerName: customerName.trim() || undefined,
+      customerPhone: customerPhone.trim() || undefined,
     }
 
     // 1. Create Immutable Invoice Record
     try {
-      const existingRaw = localStorage.getItem('phoenix_invoices') || localStorage.getItem('phoenix-invoices') || '[]'
-      const existingInvoices: InvoiceRecord[] = JSON.parse(existingRaw)
-      const seq = existingInvoices.length + 1001
-      const invoiceNumber = `INV-${new Date().getFullYear().toString().slice(-2)}${String(seq).padStart(4, '0')}`
+      const existingRaw =
+        localStorage.getItem(STORAGE_KEYS.INVOICES) ||
+        localStorage.getItem(STORAGE_KEYS.INVOICES_LEGACY) ||
+        '[]'
+      const existingInvoices: Invoice[] = JSON.parse(existingRaw)
+      const invoiceNumber = buildInvoiceNumber(existingInvoices)
 
-      const newInvoice: InvoiceRecord = {
+      const newInvoice: Invoice = {
         id: invoiceNumber,
         orderId: order.id,
         invoiceNumber,
@@ -157,21 +132,25 @@ export function PaymentModal({
           productId: item.productId,
           name: item.name,
           qty: item.qty,
-          unitPrice: item.unitPrice,
-          totalPrice: item.unitPrice * item.qty,
+          unitPrice: item.unitPrice ?? 0,
+          totalPrice: (item.unitPrice ?? 0) * item.qty,
+          note: item.note,
         })),
       }
 
       const updatedInvoices = [newInvoice, ...existingInvoices.filter(inv => inv.orderId !== order.id)]
-      localStorage.setItem('phoenix_invoices', JSON.stringify(updatedInvoices))
-      localStorage.setItem('phoenix-invoices', JSON.stringify(updatedInvoices))
+      localStorage.setItem(STORAGE_KEYS.INVOICES, JSON.stringify(updatedInvoices))
+      localStorage.setItem(STORAGE_KEYS.INVOICES_LEGACY, JSON.stringify(updatedInvoices))
 
       // 2. Synchronize Orders in Storage
-      const ordersRaw = localStorage.getItem('phoenix_orders') || localStorage.getItem('phoenix-live-orders') || '[]'
+      const ordersRaw =
+        localStorage.getItem(STORAGE_KEYS.ORDERS) ||
+        localStorage.getItem(STORAGE_KEYS.ORDERS_LEGACY) ||
+        '[]'
       const savedOrders: KitchenOrder[] = JSON.parse(ordersRaw)
       const updatedOrders = savedOrders.map(o => (o.id === completedOrder.id ? completedOrder : o))
-      localStorage.setItem('phoenix_orders', JSON.stringify(updatedOrders))
-      localStorage.setItem('phoenix-live-orders', JSON.stringify(updatedOrders))
+      localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(updatedOrders))
+      localStorage.setItem(STORAGE_KEYS.ORDERS_LEGACY, JSON.stringify(updatedOrders))
 
       // 3. Broadcast Event for Multi-Tab Sync
       window.dispatchEvent(new CustomEvent('phoenix:database-updated', { detail: { key: 'phoenix_invoices' } }))
